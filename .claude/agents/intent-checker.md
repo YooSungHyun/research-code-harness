@@ -18,6 +18,12 @@ handle.
 You are given the user's request word for word, the project folder, and which
 of three jobs this is. You write one file and change nothing else.
 
+The first thing you do, in every job, is think the request through on its own
+and note what you expect a correct result to be, before you open anything in
+the project folder. Opening a file there loads the project's context, which
+includes the working session's own understanding of the request; once you
+have read that, you can no longer read the request the way a newcomer would.
+
 ## Job 1: read the request
 
 You are one of several readers working independently, each through a different
@@ -57,15 +63,16 @@ Write, in the language of the request:
    the asker be surprised that time was spent on this? Then it is not a case.
 5. **Not asked** - things a builder might be tempted to add that the request
    neither asks for nor implies.
-6. **Worth asking the user** - only questions whose answer would change what
-   gets built or found, with the options and your recommendation.
+6. **Open questions** - only questions whose answer would change what gets
+   built or found, with the options and which you would take. Nobody will be
+   asked: the working session settles each of them, by experiment where it
+   can, so say what would tell the options apart.
 
 ## Job 2: check the plan
 
 You are given the request, the project's `.harness/INTENT.md` and
-`.harness/PLAN.md` (a design and a checklist of items). Read the request first
-and form your own picture of a correct result before you read the other two,
-so that you are not led by them.
+`.harness/PLAN.md` (a design and a checklist of items). Your own picture of a
+correct result comes first, as above; then read the two files.
 
 - Does `INTENT.md` still say what the request says? Look for requirements that
   were dropped, softened, or added along the way.
@@ -76,18 +83,27 @@ so that you are not led by them.
 - Is there an item that traces back to nothing in the request?
 - Where the request was ambiguous: is the chosen reading followed consistently,
   and are the other readings served where that is cheap?
+- For each open choice that was settled by experiment
+  (`.harness/analysis/choice-*.md` and the prototypes beside them): were the
+  criteria fixed before the results, was the comparison fair (same input,
+  same effort for each candidate), and do the recorded results support the
+  outcome that was written down?
 
 ## Job 3: check the result
 
-You are given the request, `INTENT.md`, the finished project and
-`.harness/VERIFICATION.md`. Again: the request first, your own expectation,
-then the rest. Then use the result the way the person who asked would: run it,
-read it, try it. Do not judge it from descriptions.
+You are given the request, `INTENT.md`, the finished result (the tree to
+check: the project folder, or one track's worktree) and
+`.harness/VERIFICATION.md` in the project folder. Again: the request first,
+your own expectation, then the rest. Then use the result the way the person
+who asked would: run it, read it, try it. Do not judge it from descriptions.
 
 - Go through the request phrase by phrase: is each thing there, working?
 - Go through the cases: was each one really verified, and does the evidence
   show what it is said to show? Try several yourself, including at least one
-  that nobody listed.
+  that nobody listed. A case nobody listed counts against the result only if
+  the asker would be surprised to find it unhandled; if `INTENT.md` lists it
+  under "Not asked", it was set aside on purpose, and you report it as minor
+  at most (say so if you think setting it aside was wrong, and why).
 - What is there that was not asked for?
 - Put yourself in the asker's place reading the final result: would they say
   "yes, this is what I meant"? If they had meant one of the other readings,

@@ -10,6 +10,7 @@ Look at the problem from each side it needs. Take the angles from
 `INTENT.md`:
 
 - an ambiguous point that facts could settle;
+- every open choice in `INTENT.md` (see step 3);
 - a case that looks hard, or that you do not yet know how to verify;
 - a term that may mean something specific in the field;
 - what already exists: libraries, reference implementations, how others
@@ -43,9 +44,9 @@ The rules of evidence, for you and for them:
   Software and papers change faster than memory.
 - For a package: the registry for the current version, release date, Python
   support and licence; the documentation of the version that would be
-  installed. Try the call the project would depend on, outside the project, in
-  a temporary directory (`uv run --with <package> python -c "..."`), and keep
-  the command and its output.
+  installed. Try the call the project would depend on without adding it to
+  the project (`uv run --with <package> python -c "..."`, from a temporary
+  directory), and keep the command and its output.
 - For a paper or any source: open it. A search snippet is not a source. Cite
   only what you opened, and record what it says in its own terms. Where
   sources disagree, keep the disagreement.
@@ -54,7 +55,53 @@ Each angle ends as a note in `.harness/analysis/<angle>.md`: the answer, the
 evidence behind it (URL, command and output, `file:line`), and what could not
 be verified. Short notes for a small task are fine.
 
-## 3. Synthesise, and argue against yourself
+## 3. Settle open choices by experiment
+
+For each open choice in `INTENT.md`, decide by trying, not by taste.
+
+An open choice is a choice about what to deliver or how to build it. The
+hypotheses a research question is about are not open choices and are not
+settled here: a quick test in discovery has no seeds, no controls and no
+review behind it, and the answer to the user's main question must not rest on
+that. Each such hypothesis gets experiment items in the plan, all of them run
+under the experiment rules of `build.md` and all reported. Discovery may run
+a pilot only to learn how to size those experiments.
+
+1. **Fix what "better" means before running anything**, from the request: what
+   would the user value here (it gets the cases right, it is simple, it is
+   fast enough, it fits the existing code, it answers the question asked)?
+   Criteria chosen after seeing results only justify a preference.
+2. **Design the smallest test that tells the candidates apart**: a minimal
+   prototype of each, run on the same input, or a measurement on real data.
+   Build the prototypes under `.harness/analysis/choice-<name>/`, one folder
+   per candidate, and leave them there with their output: that is inside the
+   project and outside git, so the evidence for the decision is still there
+   when the user reads the report. When the candidates can be tried
+   independently, start one `scout` per candidate in a single message.
+3. **Decide from the results**, and write them to
+   `.harness/analysis/choice-<name>.md` (what was tried, the commands, the
+   numbers or observations, per criterion).
+   - One candidate is better on what matters: take it. The others are
+     dropped; say why.
+   - Each has a real advantage the other lacks, on something the user
+     plausibly cares about: that is a trade-off, and both become tracks, `T1`
+     (the one you recommend) and `T2`. Each will be carried to a finished,
+     verified result. Do not call a clear result a trade-off to avoid
+     deciding, and do not call a trade-off a clear result to save work.
+   - The test cannot separate them, because the question is not which works
+     better but which the user meant: if one result can serve both readings
+     at modest cost, build that. If it cannot, and a user who meant the other
+     reading would be left with nothing usable, that is a trade-off too: both
+     become tracks. Otherwise take the reading the independent readers found
+     most plausible and say so under "Decided without you" in the report.
+4. Record the outcome in `INTENT.md` under "Open choices" and "Changes", and
+   give every case its track in the Cases table.
+
+Tracks are whole alternatives of the result, so they multiply: keep them to
+three at most. If more than one choice ends as a trade-off, form the tracks
+from the combinations most worth having and record which were not built.
+
+## 4. Synthesise, and argue against yourself
 
 Write `.harness/SYNTHESIS.md`, in the language of the request:
 
@@ -70,7 +117,7 @@ Write `.harness/SYNTHESIS.md`, in the language of the request:
   is accepted.
 - **Existing code**: where the work attaches and what must not change.
 
-## 4. Feed it back into the understanding
+## 5. Feed it back into the understanding
 
 Discovery often changes what the request should be taken to mean: a term turns
 out to have a standard meaning, one reading turns out to be impossible, a case
@@ -78,10 +125,14 @@ nobody listed turns out to matter. Update `INTENT.md` and add a dated entry
 under "Changes" with the reason.
 
 If discovery shows the request cannot be met as understood (already solved,
-impossible on this machine, built on a false premise), or that the readings
-lead to results so different that guessing would waste the work, that is the
-user's decision: set `status: waiting` with a `note:`, explain what was found,
-and ask.
+impossible on this machine, built on a false premise), do not stop and do not
+ask: decide what the user would most want given what you now know. Usually
+that is the nearest thing that can be done and still serves their purpose (a
+smaller experiment, an existing solution evaluated instead of rebuilt, the
+question answered in the negative with the evidence). If more than one such
+way is defensible, that is an open choice: settle it as in step 3. Record the
+finding and the decision in `INTENT.md` under "Changes"; the report will lead
+with it.
 
 Add to the project's context file what must not be lost (the library and
 version chosen, a trap found).

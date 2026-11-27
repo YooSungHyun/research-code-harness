@@ -1,0 +1,506 @@
+#!/usr/bin/env python3
+"""Run a request through the harness unattended, and keep it going until done.
+
+    scripts/run.sh "what to build or research"   start a project (or continue the
+                                                 earlier one the request is about)
+    scripts/run.sh --resume <name>               continue projects/<name>
+    scripts/run.sh -- "-a request that starts with a dash"
+
+Start it (in tmux, say) and come back later. Each round is one headless Claude
+Code session. A session can end before the project is finished (a usage limit,
+a crash, a network restart); the runner then waits and starts a new session
+that resumes the project from its records. It stops when the project's status
+is `done`.
+
+Environment (whole numbers of seconds unless said otherwise):
+  HARNESS_PERMISSION_MODE  permission mode of the sessions (default: auto). A
+                           mode that prompts would stall an unattended run.
+  HARNESS_RETRY_WAIT       wait after a session that ended almost at once or
+                           changed nothing, doubling up to an hour while that
+                           keeps happening (default: 600)
+  HARNESS_MAX_SESSIONS     give up after this many sessions (default: 200)
+  HARNESS_SESSION_TIMEOUT  end a session that runs longer than this; 0 = never
+                           (default: 0, because a long experiment makes any
+                           limit unsafe)
+  HARNESS_CLAUDE           the claude executable: a path or a name on PATH
+                           (default: claude)
+
+Exit codes:
+  0  the project is done
+  1  the runner itself failed (the message says how)
+  2  wrong usage, or a setup that can never work (no claude executable, ...)
+  3  the project's records disappeared, or another runner is on the project
+  4  stalled: 5 sessions in a row ended `waiting` with nothing changed
+  5  the session limit was reached
+  129, 130, 143  interrupted (HUP, Ctrl+C, TERM); the running session is ended too
+
+Logs are in projects/.runs/: one .jsonl per session, one runner-*.log per run.
+"""
+
+from __future__ import annotations
+
+import fcntl
+import importlib.util
+import json
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+sys.dont_write_bytecode = True  # importing the hook must not leave __pycache__ beside it
+
+ROOT = Path(__file__).resolve().parent.parent
+PROJECTS = ROOT / "projects"
+LOGS = PROJECTS / ".runs"
+HOOK = ROOT / ".claude" / "hooks" / "harness_hook.py"
+# A session started from inside another Claude Code session must not inherit
+# that session's identity.
+INHERITED = ("CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_ENTRYPOINT",
+             "CLAUDE_CODE_CHILD_SESSION", "CLAUDE_CODE_SSE_PORT",
+             "CLAUDE_CODE_MESSAGING_SOCKET", "CLAUDE_CODE_MESSAGING_TOKEN", "CLAUDE_PID")
+SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+STALL_AFTER = 5       # sessions in a row that ended `waiting` with nothing changed
+LONGEST_WAIT = 3600   # the retry wait doubles up to this
+UNWALKED = {".git", ".venv", "__pycache__"}
+
+hook = None           # the harness's own parser of STATUS.md and PLAN.md
+_runlog = None        # the runner's own log file
+_session = None       # the running session (a Popen), for die() and the signal handler
+_kill_grace = 10
+
+
+def say(message: str, error: bool = False) -> None:
+    line = f"[harness-run {time.strftime('%m-%d %H:%M:%S')}] {message}"
+    if _runlog:
+        try:
+            _runlog.write(line + "\n")
+            _runlog.flush()
+        except (OSError, ValueError):
+            pass
+    stream = sys.stderr if error else sys.stdout
+    try:
+        print(line, file=stream, flush=True)
+    except (OSError, ValueError):
+        # Whoever was reading went away. The run goes on; the log file has it.
+        try:
+            os.dup2(os.open(os.devnull, os.O_WRONLY), stream.fileno())
+        except (OSError, ValueError):
+            pass
+    except RuntimeError:
+        pass  # a signal arrived in the middle of another print
+
+
+def end_session() -> None:
+    """Stop the running session and everything it started (its process group)."""
+    proc = _session
+    if proc is None or proc.returncode is not None:
+        return
+
+    def alive() -> bool:
+        proc.poll()  # reap the leader, or it counts as a member for ever
+        try:
+            os.killpg(proc.pid, 0)
+        except ProcessLookupError:
+            return False
+        except PermissionError:
+            return True
+        return True
+
+    for signum, grace in ((signal.SIGTERM, _kill_grace), (signal.SIGKILL, 5)):
+        try:
+            os.killpg(proc.pid, signum)
+        except (ProcessLookupError, PermissionError):
+            pass
+        deadline = time.monotonic() + grace
+        while alive() and time.monotonic() < deadline:
+            time.sleep(0.1)
+        if not alive():
+            break
+    try:
+        proc.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        pass
+
+
+def die(code: int, message: str):
+    end_session()
+    say(message, error=True)
+    sys.exit(code)
+
+
+def on_signal(signum, _frame):
+    for sig in SIGNALS:
+        signal.signal(sig, signal.SIG_IGN)
+    running = _session is not None and _session.returncode is None
+    say(f"{signal.Signals(signum).name} received: stopping"
+        + (", and ending the running session" if running else ""), error=True)
+    end_session()
+    sys.exit(128 + signum)
+
+
+def usage_error(message: str):
+    print(f"{message}\n\n{__doc__.split('Start it')[0].rstrip()}\n\n(--help shows everything)",
+          file=sys.stderr)
+    sys.exit(2)
+
+
+def env_int(name: str, default: int, low: int = 0, high: int = 10_000_000) -> int:
+    raw = os.environ.get(name, "")
+    if raw == "":
+        return default
+    if not (raw.isascii() and raw.isdigit() and len(raw) <= 12) or not low <= int(raw) <= high:
+        print(f"{name} must be a whole number from {low} to {high}, not {raw!r}", file=sys.stderr)
+        sys.exit(2)
+    return int(raw)
+
+
+def safe(name: str) -> str:
+    return "".join(c if c.isalnum() or c in "-_." else "_" for c in name)[:60] or "_"
+
+
+def status_of(project: Path) -> str:
+    return str(hook.summary(project).get("status", "")).strip().lower()
+
+
+def all_projects() -> list[Path]:
+    try:
+        entries = sorted(PROJECTS.iterdir())  # iterdir + is_file follow symlinks
+    except OSError:
+        return []
+    return [p for p in entries if (p / ".harness" / "STATUS.md").is_file()]
+
+
+def session_line(project: Path) -> str:
+    return str(hook.summary(project).get("session", "")).strip()
+
+
+def touched(project: Path) -> float:
+    try:
+        return (project / ".harness" / "STATUS.md").stat().st_mtime
+    except OSError:
+        return 0.0
+
+
+def session_id_of(log: Path) -> str | None:
+    """The id of the session that wrote this stream-json log (it puts the same
+    id into the `session:` line of the project it works on)."""
+    try:
+        with open(log, "rb") as stream:
+            for number, line in enumerate(stream):
+                if number > 500:
+                    break
+                try:
+                    event = json.loads(line)
+                except ValueError:
+                    continue
+                found = event.get("session_id") if isinstance(event, dict) else None
+                if isinstance(found, str) and found.strip():
+                    return found.strip()
+    except OSError:
+        pass
+    return None
+
+
+def project_of_session(session_id: str | None) -> Path | None:
+    if not session_id:
+        return None
+    mine = [p for p in all_projects() if session_line(p) == session_id]
+    # More than one (a side product of the session): the unfinished one, then the newest.
+    return max(mine, key=lambda p: (status_of(p) != "done", touched(p))) if mine else None
+
+
+def fingerprint(project: Path | None):
+    """What a session would change if it did anything. STATUS.md itself is left
+    out: taking a project over rewrites it even when nothing else happens."""
+    if project is None:
+        return None
+    state = hook.summary(project)
+    count, newest = 0, 0.0
+    status_file = os.path.join(project, ".harness", "STATUS.md")
+    for folder, folders, files in os.walk(project):
+        folders[:] = [name for name in folders if name not in UNWALKED]
+        for name in files:
+            path = os.path.join(folder, name)
+            if path == status_file:
+                continue
+            try:
+                newest = max(newest, os.lstat(path).st_mtime)
+            except OSError:
+                continue
+            count += 1
+    return (json.dumps(state["items"]), state.get("phase"), state.get("next"), count, newest)
+
+
+def try_lock(name: str) -> int | None:
+    """An exclusive lock on a project's name, or None when another runner holds it."""
+    LOGS.mkdir(parents=True, exist_ok=True)
+    fd = os.open(LOGS / f"{safe(name)}.lock", os.O_RDWR | os.O_CREAT, 0o644)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        os.close(fd)
+        return None
+    return fd  # held until it is closed, or this process ends
+
+
+def why(log: Path) -> str:
+    """The end of a session's log in one line: its result text, else its last lines."""
+    try:
+        with open(log, "rb") as stream:
+            stream.seek(0, os.SEEK_END)
+            stream.seek(max(0, stream.tell() - 20000))
+            lines = [ln.strip() for ln in stream.read().decode("utf-8", "replace").splitlines()]
+    except OSError as exc:
+        return f"(log not readable: {exc})"
+    lines = [ln for ln in lines if ln]
+    for line in reversed(lines):
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(event, dict) and event.get("type") == "result":
+            text = event.get("result") or event.get("error") or event.get("subtype") or ""
+            return " ".join(str(text).split())[:500]
+    return " | ".join(ln[:300] for ln in lines[-5:]) or "(the session wrote nothing)"
+
+
+class Run:
+    def __init__(self, request: str | None, project: Path | None):
+        global _kill_grace
+        self.request, self.start = request, project
+        self.project: Path | None = None
+        self.locks: dict[str, int] = {}
+        self.sessions_before: dict[str, str] = {}
+        self.done_since: float | None = None
+        named = os.environ.get("HARNESS_CLAUDE") or "claude"
+        found = shutil.which(named)  # looked up from where the runner was started
+        if not found:
+            print(f"cannot find the claude executable ({named!r}): HARNESS_CLAUDE takes a path "
+                  "or a name on PATH, without arguments", file=sys.stderr)
+            sys.exit(2)
+        self.claude = os.path.abspath(found)  # sessions themselves start in the harness root
+        self.mode = os.environ.get("HARNESS_PERMISSION_MODE") or "auto"
+        self.retry_wait = env_int("HARNESS_RETRY_WAIT", 600, high=7 * 86400)
+        self.max_sessions = env_int("HARNESS_MAX_SESSIONS", 200, low=1, high=100_000)
+        self.session_timeout = env_int("HARNESS_SESSION_TIMEOUT", 0)
+        # The rest exist so that the tests do not have to wait for real.
+        self.quick = env_int("HARNESS_QUICK_SECONDS", 120)  # shorter than this: a failed start
+        self.poll = env_int("HARNESS_POLL_SECONDS", 30, low=1)
+        self.done_grace = env_int("HARNESS_DONE_GRACE", 600)
+        self.pause = env_int("HARNESS_PAUSE", 5)
+        _kill_grace = env_int("HARNESS_KILL_GRACE", 10)
+        self.env = {k: v for k, v in os.environ.items() if k not in INHERITED}
+        # Headless sessions otherwise stop background agents ten minutes after their last turn.
+        self.env["CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS"] = "0"
+
+    def adopt(self, project: Path) -> None:
+        """This is the project being worked on: say so, and keep other runners off it."""
+        if self.project is None or project.name != self.project.name:
+            say(f"project: projects/{project.name}")
+        self.project = project
+        if project.name not in self.locks:
+            fd = try_lock(project.name)
+            if fd is None:
+                die(3, f"another runner is already working on projects/{project.name}")
+            self.locks[project.name] = fd
+
+    def lock_free(self, name: str) -> bool:
+        if name in self.locks:
+            return True
+        fd = try_lock(name)
+        if fd is not None:
+            os.close(fd)
+        return fd is not None
+
+    def session(self, number: int) -> tuple[int, float, Path, float]:
+        """One headless session, in its own process group. Returns its exit
+        code, how long it ran, its log, and when it started (wall clock)."""
+        global _session
+        name = self.project.name if self.project else None
+        prompt = f"/harness-resume {name}" if name else f"/harness {self.request}"
+        shown = " ".join(prompt.split())
+        try:
+            LOGS.mkdir(parents=True, exist_ok=True)
+            log = LOGS / (f"{safe(name or 'new')}-{time.strftime('%Y%m%d-%H%M%S')}"
+                          f"-{os.getpid()}-{number}.jsonl")
+            say(f"session {number} start: {shown[:200]}{'...' if len(shown) > 200 else ''} (log: {log})")
+            since, started = time.time(), time.monotonic()
+            with open(log, "wb") as out:
+                _session = subprocess.Popen(
+                    [self.claude, "-p", prompt, "--permission-mode", self.mode,
+                     "--output-format", "stream-json", "--verbose"],
+                    stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT,
+                    cwd=ROOT, env=self.env, start_new_session=True)
+        except OSError as exc:  # no log folder, not executable, argument list too long
+            die(2, f"cannot start a session: {exc}")
+        self.done_since = None
+        while _session.returncode is None:
+            try:
+                _session.wait(timeout=self.poll)
+            except subprocess.TimeoutExpired:
+                try:
+                    self.watch(log, started)
+                except Exception as exc:  # noqa: BLE001 - a failed look must not end a session
+                    say(f"(could not check on the session: {type(exc).__name__}: {exc})")
+        elapsed = time.monotonic() - started
+        say(f"session {number} ended after {int(elapsed)}s (exit {_session.returncode})")
+        return _session.returncode, elapsed, log, since
+
+    def watch(self, log: Path, started: float) -> None:
+        """A look at the project while its session runs; may end the session."""
+        now = time.monotonic()
+        if self.project is None:
+            found = project_of_session(session_id_of(log))
+            if found:
+                self.adopt(found)
+        if self.project and status_of(self.project) == "done":
+            self.done_since = self.done_since or now
+            if now - self.done_since >= self.done_grace:
+                say(f"projects/{self.project.name} has been done for {int(now - self.done_since)}s "
+                    "but its session has not exited; ending the session")
+                end_session()
+        else:
+            self.done_since = None
+        if self.session_timeout and now - started >= self.session_timeout:
+            say(f"the session ran longer than HARNESS_SESSION_TIMEOUT ({self.session_timeout}s); "
+                "ending it")
+            end_session()
+
+    def locate(self, log: Path, since: float) -> None:
+        """Which project did that session work on? The one carrying its id."""
+        session_id = session_id_of(log)
+        found = project_of_session(session_id)
+        if found is None and self.project and (self.project / ".harness" / "STATUS.md").is_file():
+            return  # the session did not get as far as taking the project over
+        if found is None and session_id is None:
+            # A log without a session id: the project this session created or took
+            # over (its `session:` line is new), not one somebody else is working on.
+            taken = [p for p in all_projects() if touched(p) >= since - 1
+                     and self.sessions_before.get(p.name) != session_line(p)
+                     and self.lock_free(p.name)]
+            found = max(taken, key=lambda p: (status_of(p) != "done", touched(p))) if taken else None
+        if found:
+            self.adopt(found)
+        elif self.project:
+            die(3, f"the records of projects/{self.project.name} are gone "
+                   "(.harness/STATUS.md is missing and no project carries the last session)")
+
+    def finished(self) -> int:
+        state = hook.summary(self.project)
+        counts = f"{state['done']} items ticked" if state["items"] else "no checklist"
+        if state["closed"]:
+            counts += f", {state['closed']} closed without passing"
+        report = self.project / ".harness" / "REPORT.md"
+        where = f"Report: {report}" if report.is_file() else "No REPORT.md was written."
+        say(f"done: projects/{self.project.name} ({counts}). {where}")
+        if state["open"]:
+            say(f"but {state['open']} checklist item(s) are still open although the status "
+                "says done", error=True)
+        return 0
+
+    def loop(self) -> int:
+        if self.start:
+            self.adopt(self.start)
+        wait, stalls = self.retry_wait, 0
+        for number in range(1, self.max_sessions + 1):
+            if self.project and status_of(self.project) == "done":
+                return self.finished()
+            before = fingerprint(self.project)
+            self.sessions_before = {p.name: session_line(p) for p in all_projects()}
+            code, elapsed, log, since = self.session(number)
+            if code in (126, 127):
+                die(2, f"the session could not be started (exit {code}): {why(log)}")
+            self.locate(log, since)
+            if self.project and status_of(self.project) == "done":
+                return self.finished()
+            if not self.project:
+                say("no project yet; the request will be sent again")
+            changed = self.project is not None and fingerprint(self.project) != before
+            quick = elapsed < self.quick
+            if changed:
+                stalls = 0
+            elif not quick and self.project and status_of(self.project) == "waiting":
+                stalls += 1  # a failed start is not a stall: it never got to try
+                if stalls >= STALL_AFTER:
+                    say(f"projects/{self.project.name} ended `waiting` in {STALL_AFTER} sessions "
+                        "in a row with nothing changed; giving up", error=True)
+                    return 4
+            if quick or not changed:
+                say(f"the session {'ended almost at once' if quick else 'changed nothing'} "
+                    f"(a usage limit or an error?): {why(log)}")
+            if number == self.max_sessions:
+                break  # no point in waiting after the last one
+            if quick or not changed:
+                say(f"waiting {wait}s before the next session")
+                time.sleep(wait)
+                wait = min(wait * 2, max(LONGEST_WAIT, self.retry_wait))
+            else:
+                wait = self.retry_wait
+                time.sleep(self.pause)
+        if self.project:
+            state = f"projects/{self.project.name} is {status_of(self.project) or 'without a status'}"
+        else:
+            state = "no project was created"
+        say(f"stopped after {self.max_sessions} sessions; {state}", error=True)
+        return 5
+
+
+def parse(argv: list[str]) -> tuple[str | None, Path | None]:
+    """(request, None) for new work, (None, project) for --resume."""
+    if not argv:
+        usage_error("nothing to do: give a request, or --resume <name>")
+    first = argv[0]
+    if first in ("-h", "--help"):
+        print(__doc__.strip())
+        sys.exit(0)
+    if first == "--resume":
+        if len(argv) != 2:
+            usage_error("--resume takes exactly one project name")
+        name = argv[1].rstrip("/")  # shell completion adds a slash
+        if not name or name in (".", "..") or "/" in name or "\\" in name or "\0" in name:
+            usage_error(f"--resume takes the name of a folder in projects/, not a path: {argv[1]!r}")
+        if not (PROJECTS / name / ".harness" / "STATUS.md").is_file():
+            print(f"no project named '{name}' in projects/", file=sys.stderr)
+            sys.exit(2)
+        return None, PROJECTS / name
+    if first == "--":
+        argv = argv[1:]
+    elif first.startswith("-"):
+        usage_error(f"unknown option {first!r} (a request that starts with a dash goes after `--`)")
+    request = " ".join(argv)
+    if not request.strip():
+        usage_error("the request is empty")
+    return request, None
+
+
+def main() -> int:
+    global hook, _runlog
+    request, project = parse(sys.argv[1:])
+    run = Run(request, project)
+    try:
+        LOGS.mkdir(parents=True, exist_ok=True)
+        _runlog = open(LOGS / f"runner-{time.strftime('%Y%m%d-%H%M%S')}-{os.getpid()}.log", "a")
+    except OSError as exc:
+        print(f"cannot write logs to {LOGS}: {exc}", file=sys.stderr)
+        return 2
+    try:
+        spec = importlib.util.spec_from_file_location("harness_hook", HOOK)
+        hook = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(hook)
+    except Exception as exc:  # noqa: BLE001 - whatever is wrong with it, nothing can run
+        print(f"cannot load the harness's own parser {HOOK}: {type(exc).__name__}: {exc}",
+              file=sys.stderr)
+        return 2
+    for sig in SIGNALS:
+        signal.signal(sig, on_signal)
+    try:
+        return run.loop()
+    except Exception as exc:  # noqa: BLE001 - say what happened instead of a bare traceback
+        die(1, f"the runner failed: {type(exc).__name__}: {exc}")
+
+
+if __name__ == "__main__":
+    sys.exit(main())

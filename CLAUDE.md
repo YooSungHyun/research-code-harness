@@ -8,6 +8,10 @@ it.
 
 ## What to do with a request
 
+This section is for the session the user is talking to. An agent or a child
+session that a run started already has its task from that run: it does the
+task and never invokes `harness` itself.
+
 - **The user describes something to build, research, reproduce or extend**:
   invoke the `harness` skill with their words, unchanged. Do not start on the
   work directly.
@@ -50,7 +54,8 @@ only. It is finished when its check ran and passed for real; then it is ticked
 and committed, at once, and the next one starts. The list changes as the work
 teaches you: items are added, changed or removed, with the reason noted. And a
 tick is taken back when a later check shows the item has to be done again.
-The run is over when every item is ticked.
+An item that cannot pass here is closed as not achieved, never ticked. The
+run is over when no item is open.
 
 **4. Verify for real.** Run the thing. Tests exercise the actual code path; a
 mock may stand in for an external service, never for what is being tested.
@@ -85,11 +90,16 @@ generic caveats. When something fails, find out why before changing anything.
 
 **7. Stay inside the project folder.** All work happens in `projects/<name>/`.
 The harness's files, other projects, and the user's own checkout of existing
-code are off limits. Python goes through uv from the project folder
-(`uv add`, `uv run`); no `pip install`, no global installs, no `sudo`. Never
-push, publish, or send project content to an outside service. Plugins and MCP
-servers are installed only through the harness's tooling review, recorded in
-`.harness/TOOLING.md`, and removed when the project ends.
+code are never written to. Three exceptions: a lesson added to the "Lessons"
+section below at the end of a project, facts about this machine in
+`CLAUDE.local.md`, and throwaway copies in a temporary directory. Reading is
+different: what the user's code needs and git does not hold (data, local
+configuration) may be read from their checkout. Python goes through uv from
+the project folder; no bare `pip install`, no global installs, no `sudo`.
+Never push, publish, or send project content to an outside service. Plugins
+and MCP servers are installed only through the harness's tooling review,
+recorded in `.harness/TOOLING.md`, and removed as soon as the work that
+needed them is done.
 
 **8. Shared context lives in files.** Agents do not share memory. The project's
 own `CLAUDE.md` is the standing context for everyone working in that folder;
@@ -99,6 +109,17 @@ for; your final message is a short summary and that path. Documents for the
 user are in the language of their request; code, comments and commit messages
 are in English unless the existing code does otherwise.
 
+**9. Never wait for the user.** The owner starts a run and reads the result
+days later. So nothing in a run asks them, waits for their approval, or
+pauses until they decide. Decide, and record the decision and its reason where
+they will see it. When readings of the request or ways of doing it compete,
+settle it by experiment and take what the evidence favours; when each has a
+real advantage the other lacks, carry both through in parallel, kept apart so
+that one can be kept later. Hypotheses a research question is about are all
+tested and all reported. Route around what you cannot supply (a credential, a
+device) and report exactly what could not be done. Leave undone only what
+leaves this machine or cannot be taken back, and list it for them.
+
 ## How a run is organised
 
 ```
@@ -107,22 +128,27 @@ understand -> discover -> plan -> build -> verify -> report
 
 One session does the work from start to finish, following the `harness` skill
 and its guide per phase in `.claude/skills/harness/phases/`. The work is not
-split into roles: every handoff loses some of what the user meant. Three
+split into roles: every handoff loses some of what the user meant. Four
 agents in `.claude/agents/` come in where a second mind is the point, or where
-independent work can run in parallel and so finish sooner:
+independent work can run in parallel and so finish sooner (`intent-checker`
+and `reviewer` in every run, `scout` when discovery has independent questions
+or candidates, `track-worker` only with tracks):
 
 - `intent-checker` - independent readings of the request at the start; checks
   the plan, and later the result, against the request itself.
 - `reviewer` - checks finished work without having done it: reads it, runs it,
   uses it like a user (a real browser for a web UI), traces research claims.
-- `scout` - parallel investigation in discovery: one per independent question,
-  started together.
+- `scout` - parallel investigation in discovery: one per independent question
+  or candidate, started together.
+- `track-worker` - only when a trade-off left two alternatives to finish: works
+  one of them in its own worktree, in parallel.
 
 A project's state is two things on disk. The header of
 `projects/<name>/.harness/STATUS.md` (`status`, `session`, `phase`, `next`)
 says whether and where it is running. The checklist in `.harness/PLAN.md`
-says what is done: one line per item, `- [ ] <ID> <title>` or
-`- [x] <ID> <title>`, under the heading `## Checklist`, with details as
+says what is done: one line per item under the heading `## Checklist`,
+`- [ ] <ID> <title>` while open, `- [x] <ID> <title>` when its check passed,
+`- [-] <ID> <title>` when it was closed without passing, with details as
 indented `key: value` bullets. That format is fixed so that people and tools
 can follow the work from the file.
 
@@ -158,11 +184,16 @@ something would change how a different future project should be run.
 
 ## Changing the harness itself
 
-- `.claude/hooks/harness_hook.py` is the only code besides the browser driver.
-  It must stay standard-library Python and must never trap a session: any
-  error lets the session stop. Try a change by piping a payload to it, for
-  example
-  `echo '{"session_id":"x"}' | python3 .claude/hooks/harness_hook.py stop`.
+- The code is small on purpose: the hook (`.claude/hooks/harness_hook.py`),
+  the browser driver, and the runner for unattended runs (`scripts/run.sh`,
+  which starts `scripts/run.py`).
+  Each has tests in `tests/`; run them all with
+  `python3 -B -m unittest discover -s tests` after any change, and add a test
+  for whatever you fix.
+- The hook must stay standard-library Python and must never trap a session:
+  any error lets the session stop. Try a change by piping a payload to it,
+  for example
+  `echo '{"session_id":"x"}' | python3 -B .claude/hooks/harness_hook.py stop`.
 - A session that is only developing the harness must not put its own id in a
   project's `STATUS.md`: the Stop hook would hold it.
 - Skills and agent prompts are instructions for a capable reader: explain the

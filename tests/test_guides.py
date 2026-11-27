@@ -1,0 +1,271 @@
+"""The instructions hang together: what one file names, another provides, and
+what the guides show is what the hook reads."""
+
+from __future__ import annotations
+
+import json
+import re
+import tempfile
+import unittest
+from pathlib import Path
+
+from _support import (AGENTS, HOOK, PHASES, ROOT, SKILLS, fenced_blocks, frontmatter,
+                      load_hook, make_project)
+
+PHASE_NAMES = ["understand", "discover", "plan", "build", "verify", "report"]
+GUIDES = [SKILLS / "harness" / "SKILL.md", *sorted(PHASES.glob("*.md")),
+          SKILLS / "harness-resume" / "SKILL.md", SKILLS / "harness-browser" / "SKILL.md",
+          *sorted(AGENTS.glob("*.md")), ROOT / "CLAUDE.md"]
+
+
+class Structure(unittest.TestCase):
+    def test_every_phase_has_its_guide(self):
+        for phase in PHASE_NAMES + ["tooling"]:
+            self.assertTrue((PHASES / f"{phase}.md").is_file(), phase)
+
+    def test_each_phase_guide_hands_over_to_the_next(self):
+        for phase, nxt in zip(PHASE_NAMES, PHASE_NAMES[1:]):
+            text = (PHASES / f"{phase}.md").read_text()
+            self.assertIn(f"`phase: {nxt}`", text, f"{phase}.md never sets phase: {nxt}")
+            self.assertIn(f"`{nxt}.md`", text, f"{phase}.md never points to {nxt}.md")
+        self.assertIn("`status: done`", (PHASES / "report.md").read_text())
+
+    def test_skills_and_agents_have_valid_frontmatter(self):
+        files = [p / "SKILL.md" for p in sorted(SKILLS.iterdir()) if p.is_dir()]
+        files += sorted(AGENTS.glob("*.md"))
+        self.assertTrue(files)
+        for path in files:
+            fields = frontmatter(path)
+            expected = path.parent.name if path.name == "SKILL.md" else path.stem
+            self.assertEqual(fields.get("name"), expected, path)
+            listing = fields.get("description", "") + fields.get("when_to_use", "")
+            self.assertGreater(len(fields.get("description", "")), 40, path)
+            self.assertLessEqual(len(listing), 1536, f"{path}: listing text is truncated beyond 1536")
+
+    def test_agents_named_in_the_guides_exist_and_every_agent_is_used(self):
+        defined = {p.stem for p in AGENTS.glob("*.md")}
+        guide_text = "\n".join(p.read_text() for p in GUIDES if p.parent != AGENTS)
+        for agent in defined:
+            self.assertIn(f"`{agent}`", guide_text, f"agent {agent} is never mentioned in a guide")
+        retired = {"planner", "implementer", "experimenter", "demo-verifier", "claim-auditor",
+                   "skeptic", "tooling-scout", "codebase-analyst", "literature-scout",
+                   "prior-art-scout"}
+        all_text = guide_text + "\n".join(p.read_text() for p in AGENTS.glob("*.md"))
+        for name in retired:
+            self.assertNotIn(f"`{name}`", all_text, f"retired agent {name} is still referenced")
+
+    def test_agents_cannot_spawn_agents_and_reviewers_cannot_edit(self):
+        for path in AGENTS.glob("*.md"):
+            denied = frontmatter(path).get("disallowedTools", "")
+            self.assertIn("Agent", denied, f"{path.name} may start agents of its own")
+        for name in ("intent-checker", "reviewer"):
+            denied = frontmatter(AGENTS / f"{name}.md")["disallowedTools"]
+            self.assertIn("Edit", denied, f"{name} must not be able to edit the work it judges")
+
+    def test_files_the_guides_point_to_exist(self):
+        for path in GUIDES + [ROOT / "README.md"]:
+            for target in re.findall(r"`((?:\.claude|scripts|tests)/[\w./-]+)`", path.read_text()):
+                if "<" in target or target.endswith("/"):
+                    continue
+                self.assertTrue((ROOT / target).exists(), f"{path.name} points to missing {target}")
+
+    def test_settings_register_the_hook_that_exists(self):
+        settings = json.loads((ROOT / ".claude" / "settings.json").read_text())
+        for event, argument in (("Stop", "stop"), ("SessionStart", "session-start")):
+            commands = [h["command"] for group in settings["hooks"][event] for h in group["hooks"]]
+            self.assertEqual(len(commands), 1, event)
+            self.assertIn(".claude/hooks/harness_hook.py", commands[0])
+            self.assertTrue(commands[0].rstrip().endswith(argument), commands[0])
+        self.assertTrue(HOOK.is_file())
+        for rule in sum((settings["permissions"][k] for k in ("allow", "ask", "deny")), []):
+            self.assertRegex(rule, r"^[A-Za-z]+(\(.+\))?$")
+        self.assertIn("Bash(git push *)", settings["permissions"]["ask"])
+        # nobody answers a prompt in an unattended run, and a run never needs sudo
+        self.assertIn("Bash(sudo *)", settings["permissions"]["deny"])
+
+
+class NobodyIsThereToAsk(unittest.TestCase):
+    """A run is started on Friday and read on Monday: no guide may make it wait."""
+
+    FORBIDDEN = [
+        (r"AskUserQuestion", r"Do not call `AskUserQuestion`"),
+        (r"/reload-plugins", None),
+        (r"[Ss]et `status: waiting`", None),
+        (r"\bask (the user|them)\b", r"Do not ask the user for\s+it|nobody is there to ask|Nobody is there to ask"),
+        (r"(needs|need|wait for) (the user's|their) approval", None),
+        (r"only the user can (decide|resolve)", None),
+    ]
+
+    def test_no_guide_tells_the_run_to_ask_or_wait(self):
+        for path in GUIDES:
+            text = path.read_text()
+            for pattern, allowed in self.FORBIDDEN:
+                for match in re.finditer(pattern, text):
+                    line_start = text.rfind("\n", 0, match.start()) + 1
+                    context = text[max(0, line_start - 120): match.end() + 120]
+                    if allowed and re.search(allowed, context):
+                        continue
+                    self.fail(f"{path.relative_to(ROOT)} still says: ...{context.strip()[:160]}...")
+
+    def test_the_skill_states_the_rule(self):
+        text = (SKILLS / "harness" / "SKILL.md").read_text()
+        self.assertIn("## Nobody is there to ask", text)
+        self.assertIn("settle it by experiment", text)
+        self.assertIn("carry both through", text)
+
+
+class AuditRegressions(unittest.TestCase):
+    """Each of these was a hole an independent read of the guides found."""
+
+    def text(self, *parts: str) -> str:
+        return (ROOT.joinpath(*parts)).read_text()
+
+    def test_an_item_that_cannot_pass_has_a_way_to_end(self):
+        plan, verify, build = (self.text(".claude/skills/harness/phases", f"{n}.md")
+                               for n in ("plan", "verify", "build"))
+        self.assertIn("- [-] <ID> <title>", plan)
+        self.assertIn("  - closed: <YYYY-MM-DD>", plan)
+        self.assertIn("never for a\ncheck that fails because the work is wrong", plan)
+        self.assertIn("has failed five times", verify)       # a review cannot repeat forever
+        self.assertIn("It asks for more than the request", verify)
+        self.assertIn("`- [-]`", build)
+        self.assertIn("closed without passing", self.text(".claude/skills/harness/phases/report.md"))
+
+    def test_track_names_are_one_scheme_everywhere(self):
+        for path in GUIDES + [ROOT / "README.md"]:
+            text = path.read_text()
+            self.assertNotIn("track/T", text, f"{path.name} still uses the old track branch names")
+            self.assertNotRegex(text, r"worktree add -b harness/", path.name)
+        for name in ("plan", "build", "verify", "report"):
+            self.assertIn("<branch>-T", (PHASES / f"{name}.md").read_text().replace(
+                "<project's branch>-T", "<branch>-T"), name)
+
+    def test_tracks_get_their_own_verification_and_a_tree_to_review(self):
+        self.assertIn("Each track's verification items", self.text(".claude/skills/harness/phases/plan.md"))
+        self.assertIn("the tree to review", self.text(".claude/skills/harness/phases/verify.md"))
+        self.assertIn("the tree to review", self.text(".claude/agents/reviewer.md"))
+        worker = self.text(".claude/agents/track-worker.md")
+        self.assertIn("Do not add, remove or reorder items", worker)
+        self.assertIn("steps 2\nto 5", worker)
+
+    def test_research_hypotheses_are_not_settled_by_a_throwaway_test(self):
+        discover = self.text(".claude/skills/harness/phases/discover.md")
+        self.assertIn("are not open choices", discover)
+        self.assertIn(".harness/analysis/choice-<name>/", discover)
+        self.assertNotIn("outside the project in a temporary directory", discover)
+        self.assertIn(".harness/analysis/choice-<name>/", self.text(".claude/agents/scout.md"))
+        plan = self.text(".claude/skills/harness/phases/plan.md")
+        self.assertIn("The deliverable of a research project is a document", plan)
+        self.assertIn("It does not run the experiment again", plan)
+
+    def test_long_experiments_survive_the_session(self):
+        build = self.text(".claude/skills/harness/phases/build.md")
+        self.assertIn("skip units whose file already exists", build)
+        self.assertIn("run_in_background", build)
+        self.assertIn("continues from the results already", self.text(".claude/skills/harness-resume/SKILL.md"))
+
+    def test_existing_code_is_not_taken_over_by_the_harness_habits(self):
+        understand = self.text(".claude/skills/harness/phases/understand.md")
+        self.assertIn("The environment of existing code", understand)
+        self.assertIn("inventory", understand)
+        build = self.text(".claude/skills/harness/phases/build.md")
+        self.assertIn("never `git add -A`", build)
+        self.assertIn("Existing code with no test on the paths you will touch",
+                      self.text(".claude/skills/harness/phases/plan.md"))
+        self.assertIn("how to take it", self.text(".claude/skills/harness/phases/report.md"))
+
+    def test_the_child_session_cannot_start_a_project_of_its_own(self):
+        tooling = self.text(".claude/skills/harness/phases/tooling.md")
+        child = next(b for b in fenced_blocks(PHASES / "tooling.md", "bash") if "claude -p" in b)
+        self.assertIn("Do not invoke the harness skill", child)
+        for variable in ("CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_ENTRYPOINT",
+                         "CLAUDE_CODE_CHILD_SESSION"):
+            self.assertIn(f"-u {variable}", child)
+        self.assertIn("CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0", child)
+        self.assertIn("run_in_background", tooling)
+        self.assertIn("remove it as soon as the child returns", tooling)
+        self.assertIn("never invokes `harness` itself", self.text("CLAUDE.md"))
+
+    def test_checkers_do_not_push_a_small_request_outward(self):
+        checker = self.text(".claude/agents/intent-checker.md")
+        self.assertNotIn("Worth asking the user", checker)
+        self.assertIn('"Not asked"', checker)
+        self.assertIn("before you open anything in\nthe project folder", checker)
+        self.assertIn('"Not asked"', self.text(".claude/agents/reviewer.md"))
+        self.assertIn("set aside", self.text(".claude/skills/harness/phases/understand.md"))
+
+    def test_the_report_names_the_browser_that_ran_the_demo(self):
+        self.assertIn("name the browser that ran it", self.text(".claude/skills/harness/phases/report.md"))
+        self.assertIn("which browser\n  ran the demo", self.text(".claude/agents/reviewer.md"))
+
+
+class FormatsMatchTheHook(unittest.TestCase):
+    """What the guides show an agent to write is what the hook can read."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.hook = load_hook()
+
+    def test_status_header_shown_in_the_skill_is_read_by_the_hook(self):
+        blocks = [b for b in fenced_blocks(SKILLS / "harness" / "SKILL.md") if b.startswith("status:")]
+        self.assertEqual(len(blocks), 1)
+        with tempfile.TemporaryDirectory() as tmp:
+            project = make_project(Path(tmp), status=blocks[0] + "\n\n## Notes\n- note: not a field\n")
+            fields = self.hook.read_status(project)
+        self.assertEqual(fields["status"], "running")
+        self.assertEqual(set(fields), {"status", "session", "phase", "next"})
+
+    def test_checklist_template_in_the_plan_guide_is_read_item_by_item(self):
+        template = next(b for b in fenced_blocks(PHASES / "plan.md", "markdown") if "## Checklist" in b)
+        with tempfile.TemporaryDirectory() as tmp:
+            project = make_project(Path(tmp), plan=template)
+            items = self.hook.checklist(project)
+        ids = [ident for _mark, ident, _title in items]
+        self.assertEqual(ids, ["S1", "S2", "V1", "V2", "V3", "V4"])
+        self.assertEqual({mark for mark, _i, _t in items}, {" "})
+
+    def test_checklist_example_in_the_readme_is_read_the_same_way(self):
+        example = next(b for b in fenced_blocks(ROOT / "README.md", "markdown") if "## Checklist" in b)
+        with tempfile.TemporaryDirectory() as tmp:
+            project = make_project(Path(tmp), plan=example)
+            items = self.hook.checklist(project)
+        self.assertEqual([(m, i) for m, i, _ in items], [("x", "S1"), (" ", "S2"), (" ", "V2")])
+
+    def test_the_three_item_states_of_the_plan_guide_are_the_ones_the_hook_reads(self):
+        plan = (PHASES / "plan.md").read_text()
+        lines = re.findall(r"^  - `(- \[.\] <ID> <title>)`", plan, flags=re.MULTILINE)
+        self.assertEqual(len(lines), 3, "plan.md should show open, passed and closed")
+        with tempfile.TemporaryDirectory() as tmp:
+            body = "\n".join(l.replace("<ID>", f"S{n}").replace("<title>", "t")
+                             for n, l in enumerate(lines, 1))
+            project = make_project(Path(tmp), plan="## Checklist\n" + body + "\n")
+            self.assertEqual([m for m, _i, _t in self.hook.checklist(project)], [" ", "x", "-"])
+
+    def test_done_and_reopened_lines_follow_the_documented_keys(self):
+        build = (PHASES / "build.md").read_text()
+        plan = (PHASES / "plan.md").read_text()
+        for key in ("done", "reopened"):
+            self.assertTrue(re.search(rf"  - {key}: <YYYY-MM-DD>", build),
+                            f"build.md does not show the `{key}:` line")
+            self.assertIn(f"`{key}`", plan)
+
+    def test_tooling_guide_examples_are_not_counted_as_installed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for source in (PHASES / "tooling.md", ROOT / "README.md", PHASES / "report.md"):
+                project = make_project(Path(tmp), name=source.stem, tooling=source.read_text())
+                self.assertEqual(self.hook.installed_tooling(project), [], source.name)
+
+    def test_tooling_entry_written_as_documented_is_counted(self):
+        line = next(l for b in fenced_blocks(PHASES / "tooling.md") for l in b.splitlines()
+                    if l.startswith("- [installed]"))
+        real = line.replace("<name>@<marketplace>", "context7@claude-plugins-official")
+        with tempfile.TemporaryDirectory() as tmp:
+            project = make_project(Path(tmp), tooling=f"# Tooling\n\n## Installed by the harness\n{real}\n")
+            self.assertEqual(len(self.hook.installed_tooling(project)), 1)
+            (project / ".harness" / "TOOLING.md").write_text(
+                f"## Installed by the harness\n{real.replace('[installed]', '[removed]')}\n")
+            self.assertEqual(self.hook.installed_tooling(project), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

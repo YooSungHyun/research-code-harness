@@ -3,8 +3,9 @@
 Goal: tell the user what they got, how it was shown to work, and what actually
 went wrong on the way; then leave the machine as it was found.
 
-Every item on the checklist in `.harness/PLAN.md` is ticked when this phase
-starts. If one is not, go back to it first.
+No item on the checklist in `.harness/PLAN.md` is open when this phase starts:
+each is ticked, or closed without passing (`- [-]`). If one is still open, go
+back to it first.
 
 ## 1. Write the report
 
@@ -12,31 +13,79 @@ starts. If one is not, go back to it first.
 watching:
 
 - **Outcome**: what was built or found, and whether it is what was asked.
-  Lead with this.
+  Lead with this. If anything asked for was not achieved, say so here, not
+  further down.
+- **Decided without you**: every point where the request could be read more
+  than one way or something had to be chosen, with what was chosen and why.
+  For a choice settled by experiment: what was tried, the evidence, and what
+  lost. A checker's finding that was overruled as outside the request belongs
+  here too. This comes second because it is what the user most needs to
+  check.
+- **Two finished alternatives** (only with tracks): the comparison from
+  `.harness/TRACKS.md` in brief, which one is on the project's branch and
+  why, and how to look at the other and keep only one. Give the commands
+  exactly, with the real branch names in place of `<branch>` (`main`, or
+  `harness/<name>` in a copy of the user's repository), run from the project
+  folder:
+
+  ```bash
+  # look at the other one, then come back
+  git switch -q <branch>-T2
+  git switch -q <branch>
+
+  # keep the recommended one (it is already on <branch>): drop the other
+  git branch -D <branch>-T1 <branch>-T2
+
+  # or keep the other one instead
+  git reset -q --hard <branch>-T2
+  git branch -D <branch>-T1 <branch>-T2
+  ```
+
+  Add the line that rebuilds the environment after a switch if the tracks
+  differ in their dependencies (`uv sync`). Do not run the keep-one commands
+  yourself: which one stays is the user's to decide.
 - **Against the request**: go through the request and the cases in
   `INTENT.md`. For each: met or not, and the evidence by path (a log, a
   screenshot, a result file). Include how each ambiguous point was read. A
-  case without evidence is not met.
+  case without evidence is not met. For a demo, name the browser that ran it;
+  if the request named one (`ego-browser`) and another had to be used because
+  it is not available on this machine, say so here and under "Still open".
 - **Findings** (research, hybrid): each with the result file or opened source
-  behind it. Negative results as plainly as positive ones.
+  behind it, and the path of the research document. Negative results as
+  plainly as positive ones.
 - **How to run it**: paths, and commands that work when pasted. Run each one
-  once more before writing it down.
+  once more before writing it down. For work on the user's own repository,
+  also how to take it: the branch it is on, and the command that brings that
+  branch into their repository without touching anything else there,
+
+  ```bash
+  git -C <their repository> fetch <project folder> harness/<name>:harness/<name>
+  ```
+
+  after which they merge it as they see fit.
 - **Problems that actually occurred**: the entries of `.harness/ISSUES.md`,
   all of them and nothing else - symptom, cause, fix, status. If the file has
   no entries, say that no problems occurred. No might-have-beens.
-- **Still open**: only what was really observed - a case not met or not
-  verified, an open issue. If nothing, say so. No generic caveats.
+- **Still open**: only what was really observed - every checklist item that
+  was closed without passing (`- [-]`) with its `closed` line, a case not met
+  or not verified, an open issue. If nothing, say so. No generic caveats.
+- **Yours to do**: what the run prepared but left to the user because it
+  leaves this machine or cannot be taken back (pushing, publishing), what
+  only they can supply (a credential, data, a device) with exactly what would
+  then be possible, and tooling the review found useful but did not install
+  because its source was not a trusted one. If nothing, say so.
 
 Everything in the report must be true of the final state and traceable to the
 evidence.
 
-## 2. Remove what was installed
+## 2. Confirm nothing is left installed
 
-For every `[installed]` line in `.harness/TOOLING.md`: run its removal
-command, confirm it is gone (`claude plugin list --json`, `claude mcp list`),
-and change the line to `[removed]` with the date and the command that
-confirmed it. Remove a marketplace only if the harness added it. Things that
-were on the machine before the project started stay.
+Tooling is removed right after the work that needed it (`tooling.md`), so
+there should be no `[installed]` line left in `.harness/TOOLING.md`. Check,
+and for any that remains: run its removal command, confirm it is gone
+(`claude plugin list --json`, `claude mcp list`), and change the line to
+`[removed]` with the date and the command that confirmed it. Things that were
+on the machine before the project started stay.
 
 The Stop hook holds the session until no `[installed]` line is left.
 
@@ -45,7 +94,9 @@ The Stop hook holds the session until no `[installed]` line is left.
 - **The project's context file**: rewrite it for whoever opens this folder
   next, with or without the harness: what the project is, how to run and test
   it, how it is laid out, its conventions, what must not change. Keep the
-  request and the import of `INTENT.md`.
+  request and the import of `INTENT.md`. With tracks, each branch has its own
+  copy and they differ in how the thing is run: do this on each track's
+  branch (`git switch -q <branch>-T2`, edit, commit, `git switch -q <branch>`).
 - **The harness's `CLAUDE.md`**, section "Lessons": add a line only for
   something that would change how a future, different project should be run
   (how this user wants requests read, a kind of mistake to avoid). Most
@@ -56,10 +107,19 @@ The Stop hook holds the session until no `[installed]` line is left.
 
 ## 4. Close
 
-Commit the final state in the project folder (for a new project,
-`git add -A && git commit -q -m "chore: report"`; a working copy of the user's
-repository has nothing more to commit, since the harness's records are
-excluded there).
+For a new project, put the report into the repository as a deliverable and
+commit the final state:
+
+```bash
+cp .harness/REPORT.md REPORT.md && git add -A && git commit -q -m "chore: report"
+```
+
+With tracks, the same on every other track's branch, so that whichever the
+user keeps has it (`git switch -q <branch>-T2`, the line above,
+`git switch -q <branch>`).
+
+In a copy of the user's own repository, add nothing: the report stays in
+`.harness/`, and the final message says where it is.
 
 Set `status: done` in `STATUS.md`. (A hook holds the session if the checklist
 still has an open item or tooling is still installed.)
@@ -69,10 +129,12 @@ Then tell the user, in their language, in a message that stands on its own:
 1. The outcome in a sentence or two, and whether it matches what they asked.
 2. Where it is and how to run or read it: the project folder, the command, the
    report.
-3. How the request was read where it was ambiguous.
+3. How the request was read where it was ambiguous, what was settled by
+   experiment, and, if there are two finished alternatives, which is on the
+   project's branch and how to keep only one.
 4. What was verified and how.
 5. The problems that actually occurred and how each was resolved. If none were
    recorded, say that none occurred.
-6. Anything still open, plainly.
+6. Anything still open, and anything that is theirs to do, plainly.
 
 Keep it short; the report has the detail.

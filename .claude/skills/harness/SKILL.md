@@ -13,9 +13,9 @@ $ARGUMENTS
 
 Keep these words exactly as they are. They go into the project's records
 verbatim, because each retelling of a request loses a little of what was
-meant. One exception: a leading `--auto` is a flag for this harness (decide
-everything yourself, ask nothing) and not part of the request; leave it out of
-the verbatim text.
+meant. (If the text begins with an option-like word such as `--auto`, that
+is a habit from an earlier version of this skill and not part of the request:
+leave it out of the verbatim text.)
 
 Your session id is `${CLAUDE_SESSION_ID}`.
 
@@ -33,6 +33,43 @@ Two ways to get this wrong, both common: reading the request so narrowly that
 obvious expectations are missed, and reading so much into it that the user
 gets things they never asked for. A "small" tool stays small.
 
+## Nobody is there to ask
+
+The person who owns this harness starts a run and comes back days later to
+read the result. A question, a request for approval, or a pause "until the
+user decides" means they come back to nothing. So the run never waits for
+them.
+
+- **Decide.** Whatever is open, decide it with the best judgment the evidence
+  allows, and record the decision and its reason in `INTENT.md`. The report
+  shows these decisions first, so the user sees at a glance where their
+  request was read one way and not another.
+- **When readings or hypotheses compete, settle it by experiment.** Do not
+  choose by taste. Find the smallest real test that tells the candidates apart
+  (a prototype of each run on the same input, a measurement on real data, the
+  decisive source), run it, and take the one the evidence favours; record what
+  lost and why.
+- **When the experiment shows a trade-off, carry both through.** If each
+  candidate has a real advantage the other lacks, there is no winner to pick.
+  Then each becomes a track: both are taken to a finished, verified result, in
+  parallel and kept apart on their own branches, so that the user can keep
+  one and drop the other with a couple of commands. Keep this to real
+  trade-offs; do not turn every small difference into a track.
+- **Route around what blocks you.** A missing credential, dataset or device
+  stops one path, not the run. Use an alternative that needs no one (open
+  data, an experiment sized to this machine, a clearly labelled stand-in), do
+  everything else, and say in the report exactly what could not be done and
+  what only the user can supply. If a single item truly cannot be done here,
+  it is closed as not achieved and the run goes on; it is never left open
+  forever and never ticked untruthfully.
+- **Leave undone only what must not be done without them**: anything that
+  leaves this machine or cannot be taken back (pushing, publishing, sending,
+  paying, deleting what the run did not create). Prepare it, do not do it, and
+  list it in the report as theirs to do.
+
+Do not call `AskUserQuestion` and do not set the project to `waiting`. The one
+time to ask is when the skill was invoked with no request at all.
+
 ## You do the work
 
 This is one agent's job from start to finish: you read the request and the
@@ -49,7 +86,8 @@ lossier:
 |---|---|---|
 | `intent-checker` | three at the start, each reading the request through a different lens; one after the plan; one on the finished result | you cannot see past your own reading of the request |
 | `reviewer` | at the review items of the checklist: reads what changed, runs it, uses it like a user (a real browser for a web UI) | you made it, so you share its assumptions |
-| `scout` | in discovery, whenever there are several independent questions to look into: one scout per question, all started together | done side by side, the investigation takes as long as its slowest question instead of the sum of them |
+| `scout` | in discovery, whenever there are several independent questions to look into or candidates to try: one scout per question or candidate, all started together | done side by side, the investigation takes as long as its slowest question instead of the sum of them |
+| `track-worker` | only when the project has more than one track: one per extra track, working it in its own worktree while you work the recommended one | two finished alternatives in the time of one |
 
 Start agents that do not depend on each other in a single message, so they
 run at the same time, and use the wait for work only you can do. Give each
@@ -64,10 +102,16 @@ Everything happens inside one folder, `projects/<name>/`, which you name and
 create. Read the guide for a phase when you reach it:
 `${CLAUDE_SKILL_DIR}/phases/<phase>.md`.
 
+Two kinds of paths appear in the guides. Paths that begin with `projects/` or
+`.claude/` are relative to the harness root; every other path (`.harness/...`,
+`tracks/...`, the code) is relative to the project folder, and commands on the
+project are run from there. Your shell keeps its directory between commands,
+an agent's does not, so when in doubt use absolute paths and `git -C`.
+
 | Phase | What happens | What it leaves in the project |
 |---|---|---|
-| `understand` | name and create the project; read existing code; several readings of the request; ask the user once; review tooling | `CLAUDE.md`, `.harness/INTENT.md`, `.harness/TOOLING.md` |
-| `discover` | look at the problem from the angles it needs, as deep as its size warrants | `.harness/analysis/*.md`, `.harness/SYNTHESIS.md` |
+| `understand` | name and create the project; read existing code; several readings of the request; decide what it means (what cannot be decided from the request is left as an open choice); review tooling | `CLAUDE.md`, `.harness/INTENT.md`, `.harness/TOOLING.md` |
+| `discover` | look at the problem from the angles it needs, as deep as its size warrants; settle open choices by experiment | `.harness/analysis/*.md`, `.harness/SYNTHESIS.md` |
 | `plan` | the design and a checklist of items, each tied to cases and to a real check; the plan is checked against the request | `.harness/PLAN.md` |
 | `build` | work through the checklist one item at a time: do, run the check, tick, commit | commits, ticks in `PLAN.md`, `.harness/ISSUES.md` |
 | `verify` | the verification items at the end of the checklist: every case for real, independent review and demo, the result against the request | `.harness/VERIFICATION.md`, `.harness/evidence/` |
@@ -79,16 +123,19 @@ create. Read the guide for a phase when you reach it:
 the work, kept in a fixed form so that a person or a tool can follow progress
 from the file alone:
 
-- One item at a time, in order: the first unticked item is the one being
-  worked on. Tick it (`- [ ]` to `- [x]`) the moment its check has passed, not
-  later and never several at once.
+- One item at a time, in order: the first open item is the one being worked
+  on (with tracks, the first open item of each track). Tick it (`- [ ]` to
+  `- [x]`) the moment its check has passed, not later and never several at
+  once.
 - It changes as you learn. After every item and after every review, look at
   what is left: add items, change them, remove them, and note each change in
   the plan's "Changes" section with its reason.
 - A tick can be taken back. When a later check shows a finished item is wrong
   or has to be done again, untick it and say why. Untick as well any
   verification item whose result no longer describes the current state.
-- The run is finished only when every item is ticked.
+- An item that cannot pass in this run is closed (`- [-]`, with what was
+  tried and why), never ticked and never deleted, and the report says so.
+- The run is finished only when no item is open.
 
 The exact format is in the `plan` guide.
 
@@ -107,9 +154,12 @@ next: <the very next thing to do, one line>
 - While `status` is `running`, a Stop hook sends this session back to work
   with the `next` line and the state of the checklist. That is what lets the
   run finish unattended, so keep `phase` and `next` current.
-- Set `status: waiting` and add a `note:` line only when something that only
-  the user can decide blocks all progress. Then ask, and stop.
-- Set `status: done` when the report is delivered and every item is ticked.
+- `status: waiting` is not yours to set. It means the run was paused from
+  outside: by the user, or by the hook after the session stopped many times
+  in a row with nothing changing.
+- Set `status: done` when the report is delivered and no item is open.
+  Every run ends there, including one that could not do all it set out to:
+  the report says what was not achieved.
 - After a context compaction or in a new session, a hook points you back to
   this file. Below the four lines, keep short notes on what has been decided,
   so that you can pick up from the files alone.
@@ -122,11 +172,5 @@ must not be lost: the request, how it is understood (it imports `INTENT.md`),
 the commands that work, the conventions, what must not change. Things learned
 that apply beyond this project go into the harness's own `CLAUDE.md` (lessons)
 or `CLAUDE.local.md` (facts about this machine) at the end.
-
-## Asking the user
-
-Once, in the `understand` phase, everything in a single round. After that the
-run does not ask: whatever is open, decide it and record the decision and its
-reason in `INTENT.md`. The exception is a `waiting` state as described above.
 
 Now read `${CLAUDE_SKILL_DIR}/phases/understand.md` and begin.

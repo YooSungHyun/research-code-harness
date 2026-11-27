@@ -11,11 +11,11 @@ at the top of projects/<name>/.harness/STATUS.md:
 
 stop           A session whose project is `running` is sent back to work with
                its `next` line and the state of the checklist. It may stop
-               when the project is `waiting` (the user must decide something)
-               or `done`, while background work is pending, or after stopping
-               several times with nothing changing. A `done` project is held
-               while its checklist (.harness/PLAN.md) still has an open item
-               or tooling installed for it (`- [installed] ...` lines in
+               when the project is `waiting` (paused from outside) or `done`,
+               while background work is pending, or after stopping several
+               times with nothing changing. A `done` project is held while
+               its checklist (.harness/PLAN.md) still has an open item or
+               tooling installed for it (`- [installed] ...` lines in
                .harness/TOOLING.md) has not been removed.
 
 session-start  Tells a new, resumed or compacted session which project it is
@@ -36,7 +36,10 @@ from pathlib import Path
 ROOT = Path(os.environ.get("CLAUDE_PROJECT_DIR") or Path(__file__).resolve().parents[2])
 PROJECTS = ROOT / "projects"
 PHASES = ROOT / ".claude" / "skills" / "harness" / "phases"
-IDLE_LIMIT = int(os.environ.get("HARNESS_IDLE_STOPS", "3"))
+# Stops in a row with nothing changing: from STUCK_AT on, the session is told to
+# change the plan instead of trying again; beyond IDLE_LIMIT it is let go.
+STUCK_AT = int(os.environ.get("HARNESS_STUCK_STOPS", "3"))
+IDLE_LIMIT = int(os.environ.get("HARNESS_IDLE_STOPS", "10"))
 
 
 def read_status(project: Path) -> dict:
@@ -85,11 +88,12 @@ def installed_tooling(project: Path) -> list[str]:
     ]
 
 
-ITEM = re.compile(r"^- \[( |x|X)\] (\S+) ?(.*)$")
+ITEM = re.compile(r"^- \[( |x|X|-)\] (\S+) ?(.*)$")
+OPEN, DONE, CLOSED = " ", "x", "-"  # `- [ ]` open, `- [x]` passed, `- [-]` closed without passing
 
 
-def checklist(project: Path) -> list[tuple[bool, str, str]]:
-    """The items under `## Checklist` in PLAN.md: (ticked, id, title)."""
+def checklist(project: Path) -> list[tuple[str, str, str]]:
+    """The items under `## Checklist` in PLAN.md: (mark, id, title)."""
     try:
         text = (project / ".harness" / "PLAN.md").read_text(errors="replace")
     except OSError:
@@ -106,8 +110,20 @@ def checklist(project: Path) -> list[tuple[bool, str, str]]:
             continue
         match = ITEM.match(line) if inside else None
         if match:
-            items.append((match.group(1) != " ", match.group(2), match.group(3).strip()))
+            items.append((match.group(1).lower(), match.group(2), match.group(3).strip()))
     return items
+
+
+def summary(project: Path) -> dict:
+    """A project's state as other tools need it (the unattended runner uses this)."""
+    items = checklist(project)
+    return {
+        **read_status(project),
+        "items": [[mark, ident] for mark, ident, _title in items],
+        "open": sum(mark == OPEN for mark, _i, _t in items),
+        "done": sum(mark == DONE for mark, _i, _t in items),
+        "closed": sum(mark == CLOSED for mark, _i, _t in items),
+    }
 
 
 def progress(project: Path) -> str:
@@ -115,8 +131,11 @@ def progress(project: Path) -> str:
     items = checklist(project)
     if not items:
         return ""
-    still_open = [f"{ident} {title}".strip() for ticked, ident, title in items if not ticked]
-    line = f"checklist {len(items) - len(still_open)}/{len(items)} ticked"
+    still_open = [f"{ident} {title}".strip() for mark, ident, title in items if mark == OPEN]
+    closed = sum(mark == CLOSED for mark, _i, _t in items)
+    line = f"checklist {sum(mark == DONE for mark, _i, _t in items)}/{len(items)} ticked"
+    if closed:
+        line += f", {closed} closed without passing"
     return line + (f"; first open item: {still_open[0]}" if still_open else "; nothing open")
 
 
@@ -188,7 +207,7 @@ def stop(payload: dict) -> dict | None:
         state = status.get("status")
         leftovers = installed_tooling(project) if state == "done" else []
         unticked = (
-            [f"{i} {t}".strip() for ticked, i, t in checklist(project) if not ticked]
+            [f"{i} {t}".strip() for mark, i, t in checklist(project) if mark == OPEN]
             if state == "done"
             else []
         )
@@ -196,7 +215,8 @@ def stop(payload: dict) -> dict | None:
             continue
         if payload.get("background_tasks") or payload.get("session_crons"):
             return None  # waiting for work that will wake the session up again
-        if idle_count(session, project) > IDLE_LIMIT:
+        idle = idle_count(session, project)
+        if idle > IDLE_LIMIT:
             if state == "running":
                 set_waiting(project, f"stopped {IDLE_LIMIT} times with nothing changing")
                 message = (
@@ -221,9 +241,11 @@ def stop(payload: dict) -> dict | None:
                 f"[harness] projects/{project.name} is marked done, but its checklist "
                 f"({project / '.harness' / 'PLAN.md'}) still has open items:\n- "
                 + "\n- ".join(unticked)
-                + "\nThe run is finished only when every item is ticked. Set `status: "
-                "running`, then do each open item and tick it, or remove an item that "
-                "is truly not needed with its reason under \"Changes\"."
+                + "\nThe run is finished only when no item is open. Set `status: "
+                "running`, then do each open item and tick it. An item that cannot "
+                "pass in this run is not ticked and not deleted: close it as the plan "
+                "guide says (`- [-]` with a `closed:` line saying what was tried and "
+                "why), and the report lists it as still open."
             )
         elif leftovers:
             reason = (
@@ -236,13 +258,24 @@ def stop(payload: dict) -> dict | None:
         else:
             reason = (
                 f"[harness] {describe(project, status)}\n"
-                "The project is not finished, so do not stop. Continue from `next` "
-                f"without asking the user. Guide for this phase: {guide(status.get('phase', ''))} "
+                "The project is not finished, so do not stop. Continue from `next`. "
+                f"Guide for this phase: {guide(status.get('phase', ''))} "
                 f"(read it if it is not in your context); state: {status_file}.\n"
-                "Stop only when (a) the result is delivered: set `status: done`; or "
-                "(b) something only the user can decide blocks all progress: set "
-                "`status: waiting` and a `note:` line saying what you need, then ask."
+                "Nobody is there to ask: whatever is open, decide it, record the "
+                "decision and its reason, and go on. The run ends only with "
+                "`status: done`, after the report, with no checklist item open."
             )
+            if idle >= STUCK_AT:
+                reason += (
+                    f"\nYou have now stopped {idle} times with nothing changing in the "
+                    "project's records. Do not try the same thing again and do not "
+                    "wait for anyone. If the current item cannot be done as written, "
+                    "change the plan: split it, replace it, or route around the "
+                    "obstacle, noting why under \"Changes\" and in ISSUES.md, then "
+                    "take the next item. If nothing is left that can be done, write "
+                    "the report, which says plainly what was not achieved, and set "
+                    "`status: done`."
+                )
         return {"decision": "block", "reason": reason}
     return None
 
@@ -263,10 +296,13 @@ def session_start(payload: dict) -> dict:
             )
         elif status.get("status") != "done":
             lines.append(f"Unfinished: {describe(project, status)}")
-        if leftovers and status.get("status") == "done":
+        if leftovers:
+            # Whatever the state: an interrupted run must not leave a plugin behind unnoticed.
+            state = "is done but" if status.get("status") == "done" else "still has"
             lines.append(
-                f"projects/{project.name} is done but tooling installed for it remains; "
-                "tell the user and remove it: " + "; ".join(leftovers)
+                f"projects/{project.name} {state} tooling the harness installed for it; it is "
+                "to be removed as soon as the work that needed it is over (the removal command "
+                "is on each line of its .harness/TOOLING.md): " + "; ".join(leftovers)
             )
     return {
         "hookSpecificOutput": {

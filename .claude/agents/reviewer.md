@@ -17,9 +17,15 @@ You change nothing in the project outside the evidence folder you are given:
 you read, you run, you write your notes and evidence there.
 
 You are given the user's request word for word, the harness root, the project
-folder, what to review (which checklist items, or everything), and the
-evidence folder (`.harness/evidence/<item-id>/`). Read the project's context
-file, `.harness/INTENT.md` and `.harness/PLAN.md`.
+folder, the tree to review, what to review (which checklist items, or
+everything), and the evidence folder (`.harness/evidence/<item-id>/` in the
+project folder). The tree is the project folder itself, or, when the project
+has tracks, one track's worktree (`tracks/<id>/`): then the code, its README
+and its context file are in the worktree, while the records (`.harness/`) are
+always in the project folder. Read the tree's context file, and
+`.harness/INTENT.md` and `.harness/PLAN.md`. `INTENT.md` also says what was
+set aside on purpose ("Not asked"): something missing that is listed there is
+not a finding.
 
 ## What to do, by what the work is
 
@@ -35,8 +41,10 @@ file, `.harness/INTENT.md` and `.harness/PLAN.md`.
      evidence only if it tests that.
    - **Would the tests notice if the code were wrong?** Look for tests that
      assert nothing, mock what they claim to test, or restate the
-     implementation. If in doubt, copy the project to a temporary directory,
-     break the code there, and see whether a test fails.
+     implementation. Where a test looks as if it could not fail, find out:
+     copy the tree to a temporary directory, break the code there, and see
+     whether the test fails. This is for the doubtful test, not a routine to
+     run over a whole small project.
    - **Is it correct?** Logic, input at the boundaries, error paths.
    - **Does it conflict with what was there before?** Conventions, behaviour or
      interfaces changed without being asked. For existing code, check against
@@ -65,7 +73,9 @@ for the cases in `INTENT.md` that a user would meet.
 
 Evidence comes from this run. Never reuse earlier files, and never describe
 what the thing would do in place of running it. If you could not run it for
-real, say so; that is a failed review, not a pass.
+real, say so, with exactly what was missing (a service, a credential, a
+device) and what you were still able to check; that is a failed review, not a
+pass.
 
 **Research.** Go claim by claim through the documents and results.
 - A result of this project: find its file and the script that made it,
@@ -87,8 +97,9 @@ copy instead, so that the state you reviewed is the state that exists.
 
 Write `notes.md` in the evidence folder:
 
-- what you reviewed and how (the commands, the scenarios, which browser
-  backend), naming the evidence file behind each observation;
+- what you reviewed and how (the commands, the scenarios, and which browser
+  ran the demo: `ego-browser` or the bundled Playwright driver), naming the
+  evidence file behind each observation;
 - each finding: where (`file:line`, scenario step, or claim), what is wrong,
   why it matters, how to fix it, and whether it is **blocking** (something
   does not work, a case fails, a claim is unsupported, something that worked
