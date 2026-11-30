@@ -199,6 +199,29 @@ class AuditRegressions(unittest.TestCase):
         self.assertIn("which browser\n  ran the demo", self.text(".claude/agents/reviewer.md"))
 
 
+class PilotRegressions(unittest.TestCase):
+    """Each of these went wrong in a real run through the harness."""
+
+    def text(self, *parts: str) -> str:
+        return (ROOT.joinpath(*parts)).read_text()
+
+    def test_a_lesson_is_two_lines_and_the_guide_says_so(self):
+        # A finished project added two lessons of five and four lines to the
+        # file every session reads.
+        self.assertIn("An entry is at most two lines",
+                      self.text(".claude/skills/harness/phases/report.md"))
+        text = self.text("CLAUDE.md")
+        section = text[text.index("## Lessons"):text.index("## Changing the harness itself")]
+        self.assertIn("at most two lines each", section)
+        entries = re.split(r"(?m)^(?=- )", section)[1:]
+        self.assertTrue(entries)
+        for entry in entries:
+            lines = entry.strip().split("\n")
+            self.assertRegex(lines[0], r"^- \d{4}-\d{2}-\d{2}: \S")
+            self.assertLessEqual(len(lines), 2, entry)
+            self.assertTrue(all(len(line) <= 80 for line in lines), entry)
+
+
 class FormatsMatchTheHook(unittest.TestCase):
     """What the guides show an agent to write is what the hook can read."""
 

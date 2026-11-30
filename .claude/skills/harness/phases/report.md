@@ -97,10 +97,12 @@ The Stop hook holds the session until no `[installed]` line is left.
   request and the import of `INTENT.md`. With tracks, each branch has its own
   copy and they differ in how the thing is run: do this on each track's
   branch (`git switch -q <branch>-T2`, edit, commit, `git switch -q <branch>`).
-- **The harness's `CLAUDE.md`**, section "Lessons": add a line only for
+- **The harness's `CLAUDE.md`**, section "Lessons": add an entry only for
   something that would change how a future, different project should be run
   (how this user wants requests read, a kind of mistake to avoid). Most
-  projects add nothing.
+  projects add nothing. An entry is at most two lines: the rule, and no more
+  of what happened here than makes it clear. Every session reads that file,
+  so the story of this project belongs in the report, not there.
 - **The harness's `CLAUDE.local.md`**: add or correct facts about this machine
   that came up (something missing, a port in use, a tool that behaves
   unexpectedly).

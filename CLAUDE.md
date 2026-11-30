@@ -174,16 +174,23 @@ Instructions are kept where they apply, not all in skills and prompts:
 
 ## Lessons
 
-Added by the harness at the end of a project, one line each, only when
-something would change how a different future project should be run.
+Added by the harness at the end of a project, at most two lines each, only
+when something would change how a different future project should be run.
 
-- 2026-11-27: Size words in a request are requirements. A request for a "작은"
-  to-do app with four features was once expanded into thirteen success
-  criteria (atomic writes, concurrency, XSS, lint). Reading more into a
-  request than it says is as much a failure as missing something.
-- 2026-11-27: A check proves something only if a wrong implementation would
-  fail it. Choose test and demo data that would expose the likely wrong
-  version (act on the later of two equal items), without adding checks.
+- 2026-11-27: Size words in a request are requirements ("작은" stays small).
+  Reading more into a request than it says fails it as much as missing a part.
+- 2026-11-27: A check counts only if a wrong implementation would fail it:
+  choose data that exposes the likely wrong version instead of adding checks.
+- 2026-11-30: Report a result from every run that measured it: a 5% gap was
+  "not distinguishable" in one committed run and "faster" in another.
+- 2026-11-30: Size the checking code to the question: a three-way timing
+  question grew to 2,900 lines, and a reviewer's recomputation found the error.
+- 2026-11-30: When a review finds several small defects, look for their shared
+  root before patching each: three one-line patches bred a fourth defect.
+- 2026-11-30: Look at a user's checkout only with `git --no-optional-locks -C`:
+  a plain `git status` there rewrites its `.git/index`.
+- 2026-11-30: A test that needs a reader who knows nothing keeps its materials
+  outside the project folder: reading any file there attaches its context.
 
 ## Changing the harness itself
 
