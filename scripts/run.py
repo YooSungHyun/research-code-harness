@@ -246,25 +246,51 @@ def try_lock(name: str) -> int | None:
     return fd  # held until it is closed, or this process ends
 
 
-def why(log: Path) -> str:
-    """The end of a session's log in one line: its result text, else its last lines."""
-    try:
-        with open(log, "rb") as stream:
-            stream.seek(0, os.SEEK_END)
-            stream.seek(max(0, stream.tell() - 20000))
-            lines = [ln.strip() for ln in stream.read().decode("utf-8", "replace").splitlines()]
-    except OSError as exc:
-        return f"(log not readable: {exc})"
-    lines = [ln for ln in lines if ln]
+def tail(log: Path, size: int) -> list[str]:
+    """The non-empty lines in the last `size` bytes of a session's log."""
+    with open(log, "rb") as stream:
+        stream.seek(0, os.SEEK_END)
+        stream.seek(max(0, stream.tell() - size))
+        lines = [ln.strip() for ln in stream.read().decode("utf-8", "replace").splitlines()]
+    return [ln for ln in lines if ln]
+
+
+def last_result(lines: list[str]) -> dict | None:
+    """The last `result` event among these log lines."""
     for line in reversed(lines):
         try:
             event = json.loads(line)
         except ValueError:
             continue
         if isinstance(event, dict) and event.get("type") == "result":
-            text = event.get("result") or event.get("error") or event.get("subtype") or ""
-            return " ".join(str(text).split())[:500]
+            return event
+    return None
+
+
+def why(log: Path) -> str:
+    """The end of a session's log in one line: its result text, else its last lines."""
+    try:
+        lines = tail(log, 20000)
+    except OSError as exc:
+        return f"(log not readable: {exc})"
+    event = last_result(lines)
+    if event is not None:
+        text = event.get("result") or event.get("error") or event.get("subtype") or ""
+        return " ".join(str(text).split())[:500]
     return " | ".join(ln[:300] for ln in lines[-5:]) or "(the session wrote nothing)"
+
+
+def cost_of(log: Path) -> float | None:
+    """What a session says it cost in dollars (its last result event carries
+    the total so far), or None when its log does not say."""
+    try:
+        event = last_result(tail(log, 1_000_000))
+    except OSError:
+        return None
+    cost = event.get("total_cost_usd") if event else None
+    if isinstance(cost, bool) or not isinstance(cost, (int, float)) or not 0 <= cost < 1e9:
+        return None
+    return float(cost)
 
 
 class Run:
@@ -275,6 +301,7 @@ class Run:
         self.locks: dict[str, int] = {}
         self.sessions_before: dict[str, str] = {}
         self.done_since: float | None = None
+        self.cost, self.costed = 0.0, 0  # dollars the sessions reported, and how many did
         named = os.environ.get("HARNESS_CLAUDE") or "claude"
         found = shutil.which(named)  # looked up from where the runner was started
         if not found:
@@ -346,7 +373,11 @@ class Run:
                 except Exception as exc:  # noqa: BLE001 - a failed look must not end a session
                     say(f"(could not check on the session: {type(exc).__name__}: {exc})")
         elapsed = time.monotonic() - started
-        say(f"session {number} ended after {int(elapsed)}s (exit {_session.returncode})")
+        cost = cost_of(log)
+        if cost is not None:
+            self.cost, self.costed = self.cost + cost, self.costed + 1
+        say(f"session {number} ended after {int(elapsed)}s (exit {_session.returncode}"
+            f"{'' if cost is None else f', ${cost:.2f}'})")
         return _session.returncode, elapsed, log, since
 
     def watch(self, log: Path, started: float) -> None:
@@ -396,6 +427,8 @@ class Run:
         report = self.project / ".harness" / "REPORT.md"
         where = f"Report: {report}" if report.is_file() else "No REPORT.md was written."
         say(f"done: projects/{self.project.name} ({counts}). {where}")
+        if self.costed:
+            say(f"cost reported by {self.costed} session(s) of this runner: ${self.cost:.2f}")
         if state["open"]:
             say(f"but {state['open']} checklist item(s) are still open although the status "
                 "says done", error=True)

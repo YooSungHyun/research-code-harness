@@ -208,11 +208,11 @@ class PilotRegressions(unittest.TestCase):
     def test_a_lesson_is_two_lines_and_the_guide_says_so(self):
         # A finished project added two lessons of five and four lines to the
         # file every session reads.
-        self.assertIn("An entry is at most two lines",
+        self.assertIn("An entry is at most two\n  lines",
                       self.text(".claude/skills/harness/phases/report.md"))
         text = self.text("CLAUDE.md")
         section = text[text.index("## Lessons"):text.index("## Changing the harness itself")]
-        self.assertIn("at most two lines each", section)
+        self.assertIn("at most one per project and two\nlines each", section)
         entries = re.split(r"(?m)^(?=- )", section)[1:]
         self.assertTrue(entries)
         for entry in entries:
@@ -220,6 +220,51 @@ class PilotRegressions(unittest.TestCase):
             self.assertRegex(lines[0], r"^- \d{4}-\d{2}-\d{2}: \S")
             self.assertLessEqual(len(lines), 2, entry)
             self.assertTrue(all(len(line) <= 80 for line in lines), entry)
+        self.assertIn("none adds more than one",
+                      self.text(".claude/skills/harness/phases/report.md"))
+
+    def test_git_in_the_users_checkout_is_named_as_writing(self):
+        # `git status` there rewrote the user's .git/index; an agent did it too,
+        # so the rule is in the file every agent reads, not only in a phase guide.
+        rules = self.text("CLAUDE.md")
+        self.assertIn("Git there is not reading", rules)
+        self.assertIn("`git --no-optional-locks -C <path>`", rules)
+        understand = self.text(".claude/skills/harness/phases/understand.md")
+        self.assertIn("git --no-optional-locks -C <their repository> status --porcelain", understand)
+        for guide in GUIDES:
+            for line in guide.read_text().splitlines():
+                if "<their repository>" in line and "git" in line and "fetch" not in line:
+                    self.assertTrue("--no-optional-locks" in line or "--no-index" in line,
+                                    f"{guide.name}: {line}")
+
+    def test_nothing_of_the_harness_goes_into_the_users_history(self):
+        # Fourteen commits on a user's branch ended in "[S6]", an id of a plan
+        # the user does not have: the guide had asked for it.
+        build = self.text(".claude/skills/harness/phases/build.md")
+        self.assertNotIn("with the item id in it", build)
+        self.assertIn("no item id either", build)
+
+    def test_what_a_run_starts_it_stops(self):
+        # A checking agent left its server running after it returned.
+        self.assertIn("you stop, by its process id, before you finish or\nreturn", self.text("CLAUDE.md"))
+        report = self.text(".claude/skills/harness/phases/report.md")
+        self.assertIn("## 2. Confirm nothing is left installed or running", report)
+        self.assertIn("never by name or port", report)
+
+    def test_a_refused_report_file_is_not_a_lost_result(self):
+        # "Subagents should return findings as text, not write report files."
+        self.assertIn("return the full\nresult as your final message", self.text("CLAUDE.md"))
+
+    def test_an_outcome_is_stated_from_every_run_that_holds_it(self):
+        # A research document called a pair "not distinguishable" from one run
+        # while another committed run of the same pair said "faster".
+        self.assertIn("A verdict belongs to the run that produced it",
+                      self.text(".claude/skills/harness/phases/build.md"))
+
+    def test_commands_that_the_permission_checks_refuse_are_named(self):
+        # Five commands of two runs were refused: a relative read after a `cd`
+        # into a variable or glob, and an `rm` of a path held in a variable.
+        self.assertIn("Write paths out in commands", self.text("CLAUDE.md"))
 
 
 class FormatsMatchTheHook(unittest.TestCase):

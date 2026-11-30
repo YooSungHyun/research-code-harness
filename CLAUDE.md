@@ -94,20 +94,29 @@ code are never written to. Three exceptions: a lesson added to the "Lessons"
 section below at the end of a project, facts about this machine in
 `CLAUDE.local.md`, and throwaway copies in a temporary directory. Reading is
 different: what the user's code needs and git does not hold (data, local
-configuration) may be read from their checkout. Python goes through uv from
-the project folder; no bare `pip install`, no global installs, no `sudo`.
-Never push, publish, or send project content to an outside service. Plugins
-and MCP servers are installed only through the harness's tooling review,
-recorded in `.harness/TOOLING.md`, and removed as soon as the work that
-needed them is done.
+configuration) may be read from their checkout. Git there is not reading:
+a plain `git status`, and `git diff` in any form, rewrite its `.git/index`.
+In their checkout run only `git --no-optional-locks -C <path>` with `status`,
+`log`, `show` or `ls-files`; do everything else in the copy. Python goes
+through uv from the project folder; no bare `pip install`, no global
+installs, no `sudo`. Never push, publish, or send project content to an
+outside service. Plugins and MCP servers are installed only through the
+harness's tooling review, recorded in `.harness/TOOLING.md`, and removed as
+soon as the work that needed them is done. Whatever you start (a server, a
+browser, a background job) you stop, by its process id, before you finish or
+return. Write paths out in commands: a `cd` into a variable or glob followed
+by a relative read, and an `rm` of a path held in a variable, are refused by
+the permission checks.
 
 **8. Shared context lives in files.** Agents do not share memory. The project's
 own `CLAUDE.md` is the standing context for everyone working in that folder;
 read it first, and add to it, briefly, what every later agent will need. The
 records are in `.harness/`. Write your full result to the file you were asked
-for; your final message is a short summary and that path. Documents for the
-user are in the language of their request; code, comments and commit messages
-are in English unless the existing code does otherwise.
+for; your final message is a short summary and that path. (An agent's write
+of a file that looks like a report is sometimes refused: then return the full
+result as your final message, and whoever started you saves it.) Documents
+for the user are in the language of their request; code, comments and commit
+messages are in English unless the existing code does otherwise.
 
 **9. Never wait for the user.** The owner starts a run and reads the result
 days later. So nothing in a run asks them, waits for their approval, or
@@ -174,23 +183,18 @@ Instructions are kept where they apply, not all in skills and prompts:
 
 ## Lessons
 
-Added by the harness at the end of a project, at most two lines each, only
-when something would change how a different future project should be run.
+Added by the harness at the end of a project, at most one per project and two
+lines each, only when something would change how a different future project
+should be run.
 
 - 2026-11-27: Size words in a request are requirements ("작은" stays small).
   Reading more into a request than it says fails it as much as missing a part.
 - 2026-11-27: A check counts only if a wrong implementation would fail it:
   choose data that exposes the likely wrong version instead of adding checks.
-- 2026-11-30: Report a result from every run that measured it: a 5% gap was
-  "not distinguishable" in one committed run and "faster" in another.
 - 2026-11-30: Size the checking code to the question: a three-way timing
   question grew to 2,900 lines, and a reviewer's recomputation found the error.
 - 2026-11-30: When a review finds several small defects, look for their shared
   root before patching each: three one-line patches bred a fourth defect.
-- 2026-11-30: Look at a user's checkout only with `git --no-optional-locks -C`:
-  a plain `git status` there rewrites its `.git/index`.
-- 2026-11-30: A test that needs a reader who knows nothing keeps its materials
-  outside the project folder: reading any file there attaches its context.
 
 ## Changing the harness itself
 

@@ -78,7 +78,7 @@ watching:
 Everything in the report must be true of the final state and traceable to the
 evidence.
 
-## 2. Confirm nothing is left installed
+## 2. Confirm nothing is left installed or running
 
 Tooling is removed right after the work that needed it (`tooling.md`), so
 there should be no `[installed]` line left in `.harness/TOOLING.md`. Check,
@@ -88,6 +88,22 @@ and for any that remains: run its removal command, confirm it is gone
 on the machine before the project started stay.
 
 The Stop hook holds the session until no `[installed]` line is left.
+
+Nothing the run started may still be running either: a server for a demo, a
+browser, an experiment, something an agent started and did not stop. Go
+through the process ids you kept, and list what still runs from inside the
+project folder:
+
+```bash
+for p in /proc/[0-9]*; do
+  case "$(readlink "$p/cwd" 2>/dev/null)" in
+    "$PWD"|"$PWD"/*) ps -o pid=,lstart=,args= -p "${p#/proc/}" ;;
+  esac
+done
+```
+
+Apart from the shell that runs this, stop each one that is the run's, by its
+id (never by name or port: the machine is shared).
 
 ## 3. Keep what was learned
 
@@ -100,9 +116,10 @@ The Stop hook holds the session until no `[installed]` line is left.
 - **The harness's `CLAUDE.md`**, section "Lessons": add an entry only for
   something that would change how a future, different project should be run
   (how this user wants requests read, a kind of mistake to avoid). Most
-  projects add nothing. An entry is at most two lines: the rule, and no more
-  of what happened here than makes it clear. Every session reads that file,
-  so the story of this project belongs in the report, not there.
+  projects add nothing, and none adds more than one. An entry is at most two
+  lines: the rule, and no more of what happened here than makes it clear.
+  Every session reads that file, so the story of this project belongs in the
+  report, and a fact about a tool or this machine in `CLAUDE.local.md`.
 - **The harness's `CLAUDE.local.md`**: add or correct facts about this machine
   that came up (something missing, a port in use, a tool that behaves
   unexpectedly).

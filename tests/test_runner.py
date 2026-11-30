@@ -128,6 +128,28 @@ class CarriesARunToDone(RunnerCase):
         self.assertEqual(len(list((self.projects / ".runs").glob("runner-*.log"))), 1)
         self.assertFalse((self.root / ".claude" / "hooks" / "__pycache__").exists())
 
+    def test_what_the_sessions_cost_is_in_the_runners_log(self):
+        # Two real runs cost $95 and $222, and nothing the owner reads said so.
+        # A headless session reports its total so far in every `result` event.
+        fake = self.stand_in("""
+            cost() { echo "{\\"type\\":\\"result\\",\\"subtype\\":\\"success\\",\\"result\\":\\"ok\\",\\"total_cost_usd\\":$1}"; }
+            case $n in
+              1) status demo-app running; plan demo-app '[ ] S1 one'; cost 0.40; cost 1.5 ;;
+              2) status demo-app running; cost '"a lot"' ;;
+              3) status demo-app running; cost -3 ;;
+              4) status demo-app running ;;
+              5) status demo-app done; plan demo-app '[x] S1 one'; cost 2.25 ;;
+            esac
+        """)
+        result = self.run_runner("build it", fake=fake)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        out = result.stdout
+        self.assertRegex(out, r"session 1 ended after \d+s \(exit 0, \$1\.50\)")
+        for number in (2, 3, 4):  # a cost that is not a sensible number, or none: nothing is claimed
+            self.assertRegex(out, rf"session {number} ended after \d+s \(exit 0\)")
+        self.assertRegex(out, r"session 5 ended after \d+s \(exit 0, \$2\.25\)")
+        self.assertIn("cost reported by 2 session(s) of this runner: $3.75", out)
+
     def test_sessions_get_a_clean_identity_and_unlimited_background_wait(self):
         fake = self.stand_in("status demo-app done")
         self.assertEqual(self.run_runner("x", fake=fake).returncode, 0)

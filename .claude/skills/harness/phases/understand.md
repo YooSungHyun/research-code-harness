@@ -102,6 +102,21 @@ has a `.harness/` or `tracks/` folder of its own (other tools use those
 names), the harness's files will sit beside theirs, untracked and ignored:
 note that too, and never stage, change or delete what is theirs.
 
+Looking at their checkout is also done without writing to it, and git makes
+that easy to get wrong: `git status`, `git diff` and `git describe --dirty`
+look like reading but rewrite `.git/index` (a run did exactly that to a
+user's repository). There, use only
+
+```bash
+git --no-optional-locks -C <their repository> status --porcelain   # uncommitted changes?
+git --no-optional-locks -C <their repository> log --oneline -5
+```
+
+and `show` or `ls-files` in the same way. `--no-optional-locks` does not make
+`git diff` safe. To see what an uncommitted change is, compare the two files
+from outside (`git diff --no-index projects/<name>/<file> <their repository>/<file>`);
+everything else you want to know, ask the copy.
+
 **A folder that is not a repository**:
 
 ```bash

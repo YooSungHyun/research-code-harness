@@ -4,6 +4,7 @@ says. Uses real `uv` and `git` in temporary directories."""
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -113,6 +114,64 @@ class Scaffold(unittest.TestCase):
         self.assertEqual(branches(repo), ["harness/feat", "main"])
         self.assertIn("feature", sh("git show harness/feat:app.py", repo).stdout)
         self.assertEqual(sh("git status --porcelain", repo).stdout, before[0])
+
+    def _git_bookkeeping(self, repo: Path) -> tuple:
+        git = repo / ".git"
+        return ((git / "index").read_bytes(), (git / "index").stat().st_mtime_ns, git.stat().st_mtime_ns)
+
+    def _make_git_want_to_refresh(self, repo: Path) -> None:
+        """Same content, another time on the file: the index's cached data is stale."""
+        old = (repo / "app.py").stat().st_mtime - 1000
+        os.utime(repo / "app.py", (old, old))
+        old = (repo / "app.py").stat().st_mtime - 1000  # a second step: never the cached value
+        os.utime(repo / "app.py", (old, old))
+
+    def test_looking_at_their_checkout_leaves_even_its_index_alone(self):
+        # A run looked at a user's repository with `git status`, and git rewrote
+        # the index there. The commands the guide gives for looking must not.
+        repo = self._their_repo()
+        self._make_git_want_to_refresh(repo)
+        before = self._git_bookkeeping(repo)
+        sh("git status --porcelain", repo)
+        if self._git_bookkeeping(repo) == before:
+            self.skipTest("this git does not rewrite the index on a plain status: nothing to detect")
+        guide = PHASES / "understand.md"
+        look = block_with(guide, "--no-optional-locks").replace("<their repository>", str(repo))
+        self.assertIn("status --porcelain", look)
+        self._make_git_want_to_refresh(repo)
+        before = self._git_bookkeeping(repo)
+        out = sh(look, self.tmp).stdout
+        self.assertIn("wip.txt", out)           # it does see the uncommitted file
+        self.assertIn("base", out)              # and the history
+        self.assertEqual(self._git_bookkeeping(repo), before)
+        # the way the guide gives to see an uncommitted change, from outside
+        compare = re.search(r"`(git diff --no-index [^`]+)`", guide.read_text()).group(1)
+        copy = self.tmp / "projects" / "feat"
+        sh(f"git clone -q {repo} {copy}", self.tmp)
+        (repo / "app.py").write_text("code\nchanged by them\n")
+        self._make_git_want_to_refresh(repo)
+        before = self._git_bookkeeping(repo)
+        shown = sh(compare.replace("projects/<name>", str(copy)).replace("<their repository>", str(repo))
+                   .replace("<file>", "app.py"), self.tmp, check=False)
+        self.assertIn("+changed by them", shown.stdout)
+        self.assertEqual(self._git_bookkeeping(repo), before)
+        # which is why the guide does not offer `git diff` there, with or without the option
+        sh(f"git --no-optional-locks -C {repo} diff --stat", self.tmp)
+        if self._git_bookkeeping(repo) != before:
+            self.assertIn("does not make\n`git diff` safe", guide.read_text())
+
+    def test_what_still_runs_from_the_project_folder_is_listed(self):
+        # An agent left a server running after it returned. The report guide's
+        # listing finds what runs from inside the folder, and nothing else.
+        project = self.tmp / "projects" / "feat"
+        (project / "demo").mkdir(parents=True)
+        inside = subprocess.Popen(["sleep", "60"], cwd=project / "demo")
+        outside = subprocess.Popen(["sleep", "60"], cwd=self.tmp)
+        self.addCleanup(lambda: [(p.kill(), p.wait()) for p in (inside, outside)])
+        listing = sh(block_with(PHASES / "report.md", "/proc/[0-9]*"), project).stdout
+        pids = [int(line.split()[0]) for line in listing.splitlines()]
+        self.assertIn(inside.pid, pids)
+        self.assertNotIn(outside.pid, pids)
 
     def test_the_clean_state_of_the_verify_guide_lacks_what_was_never_committed(self):
         project = self.tmp / "p"

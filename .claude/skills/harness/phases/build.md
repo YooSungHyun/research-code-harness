@@ -47,6 +47,10 @@ like a right one.
   and nothing large lands in git. Each result file carries what produced it:
   the commit, the configuration, package versions, hardware.
 - Time a tiny configuration first and size the real run to this machine.
+- A verdict belongs to the run that produced it. Before you write an outcome
+  down, look up every run that holds the same comparison and state them
+  together: a 5% gap was once "not distinguishable" in one run and "faster"
+  in another, and the document reported only the first.
 - **A run that takes more than a few minutes** cannot be a foreground
   command, and must survive the session ending. Make the script write one
   result file per unit of work (configuration and seed) as each finishes, and
@@ -102,9 +106,11 @@ git add -A && git commit -q -m "[<ID>] <title>"
 In a copy of the user's repository, stage the files of the item by name
 (`git add <paths>`), never `git add -A`: running their code leaves by-products
 (a lock file, build folders, caches) that are not part of the work and would
-end up in the branch they take back. Use the repository's own style for the
-message, with the item id in it. If one of its commit hooks rejects the
-commit, fix what it reports; never bypass a hook.
+end up in the branch they take back. Write the message in the repository's
+own style and put nothing of the harness in it, no item id either: these
+commits become the user's history, and `[S3]` points at a plan they do not
+have. If one of its commit hooks rejects the commit, fix what it reports;
+never bypass a hook.
 
 (`PLAN.md` itself is not in git: the tick is the record, the commit is the
 work. An item that changed no tracked file has nothing to commit.)
