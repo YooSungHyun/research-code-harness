@@ -96,6 +96,16 @@ file to write. It loads the harness `CLAUDE.md` and the project's
 `CLAUDE.md` on its own. Do not tell it what you expect it to find, and do not
 give a reviewing agent your account of the work: give it the work.
 
+Agents are also where most of a run's cost goes (about three fifths, in the
+two runs that were measured), and what an agent costs is set by its brief: it
+does everything the brief can be read to ask, at full depth. So give each one
+edges: the one thing to settle, what is outside it, and how much is enough
+(the criteria to measure, the scenarios to walk; never "test thoroughly").
+Do not start an agent for what one command or one look can settle. And do not
+send a second agent over ground an earlier one covered when nothing there
+has changed: a repeated review gets the earlier notes and the difference
+since, not the whole job again.
+
 ## The run
 
 Everything happens inside one folder, `projects/<name>/`, which you name and
@@ -110,7 +120,7 @@ an agent's does not, so when in doubt use absolute paths and `git -C`.
 
 | Phase | What happens | What it leaves in the project |
 |---|---|---|
-| `understand` | name and create the project; read existing code; several readings of the request; decide what it means (what cannot be decided from the request is left as an open choice); review tooling | `CLAUDE.md`, `.harness/INTENT.md`, `.harness/TOOLING.md` |
+| `understand` | name and create the project; read existing code; several readings of the request; decide what it means (what cannot be decided from the request is left as an open choice); review tooling | `CLAUDE.md`, `.harness/INTENT.md`, `.harness/TOOLING.md`, `.harness/INDEX.md` |
 | `discover` | look at the problem from the angles it needs, as deep as its size warrants; settle open choices by experiment | `.harness/analysis/*.md`, `.harness/SYNTHESIS.md` |
 | `plan` | the design and a checklist of items, each tied to cases and to a real check; the plan is checked against the request | `.harness/PLAN.md` |
 | `build` | work through the checklist one item at a time: do, run the check, tick, commit | commits, ticks in `PLAN.md`, `.harness/ISSUES.md` |
@@ -161,8 +171,34 @@ next: <the very next thing to do, one line>
   Every run ends there, including one that could not do all it set out to:
   the report says what was not achieved.
 - After a context compaction or in a new session, a hook points you back to
-  this file. Below the four lines, keep short notes on what has been decided,
-  so that you can pick up from the files alone.
+  this file and to `INDEX.md`. Below the four lines, keep short notes on what
+  has been decided, so that you can pick up from the files alone.
+
+## INDEX.md says where everything is
+
+`.harness/INDEX.md` is the project's table of contents: one line for each
+thing someone will want to find again, with where it is and what it holds.
+
+```
+.harness/analysis/choice-input.md - input method: the native date field won; counts per task, what lost and why
+.harness/evidence/V1/output.txt - clean clone of bc460bd: 20 tests pass, 250 page expectations hold
+server.py:63 do_POST - where a to-do is added; `due` is checked by is_day()
+decision - list order stays as added, no sorting by due date: INTENT.md, Ambiguous 2
+```
+
+Add a line when you write a record or an evidence folder, settle something,
+or find where something lives in existing code; correct a line when it stops
+being true. Keep it to lines, because it is searched, not read through:
+`grep -i <word> .harness/INDEX.md`, then open the one place the line names.
+
+This is the run's memory outside any conversation. A conversation is paid for
+again on every call, so nothing is kept in it for later: what you will need
+again goes into the records, and the index says where. After a compaction
+you look things up there instead of reading the records and the code again,
+and so does every agent you start, which otherwise explores the project
+file by file at your expense. What is in neither the records nor the index is
+gone at the next compaction, so both are kept current as you go, not at the
+end.
 
 ## The project's CLAUDE.md is its memory
 

@@ -50,7 +50,10 @@ Your session id is `${CLAUDE_SESSION_ID}`.
    `.harness/INTENT.md` with the request in it, and `SYNTHESIS.md` and
    `PLAN.md` if they exist. You may have none of this in your context. The
    checklist in `PLAN.md` shows what is done: the first open item is where the
-   work stands (with tracks, the first open item of each track).
+   work stands (with tracks, the first open item of each track). Where
+   everything else is (evidence, decisions, places in the code) is in
+   `.harness/INDEX.md`: search it for what you need instead of reading
+   through the records and the tree.
 6. **Continue**: read `.claude/skills/harness/SKILL.md` for how a run works and
    `.claude/skills/harness/phases/<phase>.md` for the current phase, then carry
    on from the `next` line. (Read as a file, the skill still shows its

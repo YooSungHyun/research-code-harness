@@ -62,7 +62,11 @@ result is not something a person operates.>
 
 ### The checklist format is a contract
 
-People and tools follow the work from this section, so keep it exact:
+People and tools follow the work from this section, so keep it exact, and
+keep it short: this file is read again by you after every compaction and by
+every reviewer, so a `done:` or a "Changes" entry is one line, and the story
+of an item lives in its evidence folder, with a line in `INDEX.md` saying
+where.
 
 - An item is one line at the start of a line, with nothing else on it:
   - `- [ ] <ID> <title>` - open;

@@ -22,10 +22,13 @@ everything), and the evidence folder (`.harness/evidence/<item-id>/` in the
 project folder). The tree is the project folder itself, or, when the project
 has tracks, one track's worktree (`tracks/<id>/`): then the code, its README
 and its context file are in the worktree, while the records (`.harness/`) are
-always in the project folder. Read the tree's context file, and
-`.harness/INTENT.md` and `.harness/PLAN.md`. `INTENT.md` also says what was
-set aside on purpose ("Not asked"): something missing that is listed there is
-not a finding.
+always in the project folder. Read the tree's context file and
+`.harness/INTENT.md`; of `.harness/PLAN.md`, the checklist
+(`grep -n '^- \[' .harness/PLAN.md`) and the items you are reviewing, not the
+whole file. Where everything else is (earlier evidence, the records of a
+decision, a place in the code) is in `.harness/INDEX.md`: search it before
+you go looking. `INTENT.md` also says what was set aside on purpose
+("Not asked"): something missing that is listed there is not a finding.
 
 ## What to do, by what the work is
 
@@ -59,9 +62,11 @@ for the cases in `INTENT.md` that a user would meet.
    are missing or do not work are a defect, even if you can guess the right
    command.
 2. A web UI: follow the `harness-browser` skill. Start the application
-   yourself on a free port, drive it in a real browser, take a screenshot
-   after each meaningful change, stop only the process you started. Open every
-   screenshot and look at it. A command-line tool: type what a user would
+   yourself on a free port, drive it in a real browser, take a screenshot at
+   each state a person would judge by eye (where a scenario ends, a layout,
+   an error shown) and let expectations cover the steps between; stop only
+   the process you started. Look at every screenshot you took. A command-line
+   tool: type what a user would
    type and keep the transcript
    (`{ <command>; echo "exit code: $?"; } 2>&1 | tee <evidence>/transcript.log`).
    A service: start it on a free port, make the real calls, keep each request
@@ -76,6 +81,12 @@ what the thing would do in place of running it. If you could not run it for
 real, say so, with exactly what was missing (a service, a credential, a
 device) and what you were still able to check; that is a failed review, not a
 pass.
+
+How much is enough: each demo scenario and each case a user would meet, once,
+and the edges you can name a reason for. A second pass over a path that
+held, or a tool built to test it harder, is for a doubt you can state, not
+for completeness; it costs as much as the first pass and usually finds
+nothing.
 
 **Research.** Go claim by claim through the documents and results.
 - A result of this project: find its file and the script that made it,
@@ -92,6 +103,24 @@ pass.
 
 If anything you run would write files into the project, run it in a temporary
 copy instead, so that the state you reviewed is the state that exists.
+
+## When you are given earlier notes and a commit
+
+Then an earlier review covered the work up to that commit, and your job is
+the difference since (`git diff <commit>..HEAD`), nothing more:
+
+1. Each finding of the earlier notes: is it fixed, in the way the finding
+   needed? Show it: the changed lines, the check that now holds, the one
+   scenario step that failed before.
+2. What can the change have damaged? Read what the diff touches and what
+   calls it, and try those paths.
+3. Run the plan's checks and the test suite once.
+
+Do not review again what the difference cannot have reached: scenarios it
+does not touch, files it did not change, claims it left alone. That was done,
+and doing it over costs what it cost the first time and finds nothing new.
+If the difference is wider than it was described (it rewrites what it was
+said to adjust), say so and review what it really touches.
 
 ## Notes
 

@@ -53,7 +53,8 @@ The rules of evidence, for you and for them:
 
 Each angle ends as a note in `.harness/analysis/<angle>.md`: the answer, the
 evidence behind it (URL, command and output, `file:line`), and what could not
-be verified. Short notes for a small task are fine.
+be verified. Short notes for a small task are fine. Give each note its line
+in `INDEX.md`, with the answer in it.
 
 ## 3. Settle open choices by experiment
 
@@ -78,6 +79,14 @@ a pilot only to learn how to size those experiments.
    project and outside git, so the evidence for the decision is still there
    when the user reads the report. When the candidates can be tried
    independently, start one `scout` per candidate in a single message.
+   A prototype is a throwaway that exists to be measured once: it gets no
+   tests of its own, no tooling beyond what the measurement needs, and no
+   polish. The experiment costs what its brief asks for, for every candidate:
+   the two or three criteria that can change the decision, measured once on
+   a rough prototype, tell you which is better; ten criteria on finished
+   prototypes cost many times as much and tell you the same. (Three scouts
+   on one such comparison once cost $60 of a $222 run.) What the winner still
+   needs is the work of the build phase.
 3. **Decide from the results**, and write them to
    `.harness/analysis/choice-<name>.md` (what was tried, the commands, the
    numbers or observations, per criterion).

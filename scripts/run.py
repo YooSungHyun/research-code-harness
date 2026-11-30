@@ -24,6 +24,10 @@ Environment (whole numbers of seconds unless said otherwise):
                            limit unsafe)
   HARNESS_CLAUDE           the claude executable: a path or a name on PATH
                            (default: claude)
+  HARNESS_EFFORT           reasoning effort of the sessions and of the agents
+                           they start: low, medium, high, xhigh or max
+                           (default: high). `inherit` passes nothing, so your
+                           own Claude Code setting applies.
 
 Exit codes:
   0  the project is done
@@ -35,6 +39,8 @@ Exit codes:
   129, 130, 143  interrupted (HUP, Ctrl+C, TERM); the running session is ended too
 
 Logs are in projects/.runs/: one .jsonl per session, one runner-*.log per run.
+Each session's cost is printed when it ends, and at the end what the run spent
+it on (scripts/cost.py prints the same for any session).
 """
 
 from __future__ import annotations
@@ -56,6 +62,8 @@ ROOT = Path(__file__).resolve().parent.parent
 PROJECTS = ROOT / "projects"
 LOGS = PROJECTS / ".runs"
 HOOK = ROOT / ".claude" / "hooks" / "harness_hook.py"
+COST = Path(__file__).resolve().with_name("cost.py")
+EFFORTS = ("low", "medium", "high", "xhigh", "max")
 # A session started from inside another Claude Code session must not inherit
 # that session's identity.
 INHERITED = ("CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_ENTRYPOINT",
@@ -313,6 +321,15 @@ class Run:
         self.retry_wait = env_int("HARNESS_RETRY_WAIT", 600, high=7 * 86400)
         self.max_sessions = env_int("HARNESS_MAX_SESSIONS", 200, low=1, high=100_000)
         self.session_timeout = env_int("HARNESS_SESSION_TIMEOUT", 0)
+        # Thinking is a fifth of what a run costs and stays in every context
+        # after it. `high` is where this model is meant to start; two real
+        # runs at `xhigh` cost $95 and $222.
+        self.effort = (os.environ.get("HARNESS_EFFORT") or "high").strip().lower()
+        if self.effort not in EFFORTS + ("inherit",):
+            print(f"HARNESS_EFFORT is {self.effort!r}: it takes one of {', '.join(EFFORTS)}, "
+                  "or inherit", file=sys.stderr)
+            sys.exit(2)
+        self.session_ids: list[str] = []
         # The rest exist so that the tests do not have to wait for real.
         self.quick = env_int("HARNESS_QUICK_SECONDS", 120)  # shorter than this: a failed start
         self.poll = env_int("HARNESS_POLL_SECONDS", 30, low=1)
@@ -355,10 +372,13 @@ class Run:
                           f"-{os.getpid()}-{number}.jsonl")
             say(f"session {number} start: {shown[:200]}{'...' if len(shown) > 200 else ''} (log: {log})")
             since, started = time.time(), time.monotonic()
+            command = [self.claude, "-p", prompt, "--permission-mode", self.mode,
+                       "--output-format", "stream-json", "--verbose"]
+            if self.effort != "inherit":
+                command += ["--effort", self.effort]
             with open(log, "wb") as out:
                 _session = subprocess.Popen(
-                    [self.claude, "-p", prompt, "--permission-mode", self.mode,
-                     "--output-format", "stream-json", "--verbose"],
+                    command,
                     stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT,
                     cwd=ROOT, env=self.env, start_new_session=True)
         except OSError as exc:  # no log folder, not executable, argument list too long
@@ -376,6 +396,9 @@ class Run:
         cost = cost_of(log)
         if cost is not None:
             self.cost, self.costed = self.cost + cost, self.costed + 1
+        ident = session_id_of(log)
+        if ident and ident not in self.session_ids:
+            self.session_ids.append(ident)
         say(f"session {number} ended after {int(elapsed)}s (exit {_session.returncode}"
             f"{'' if cost is None else f', ${cost:.2f}'})")
         return _session.returncode, elapsed, log, since
@@ -429,10 +452,24 @@ class Run:
         say(f"done: projects/{self.project.name} ({counts}). {where}")
         if self.costed:
             say(f"cost reported by {self.costed} session(s) of this runner: ${self.cost:.2f}")
+        for line in self.where_it_went():
+            say(line)
         if state["open"]:
             say(f"but {state['open']} checklist item(s) are still open although the status "
                 "says done", error=True)
         return 0
+
+    def where_it_went(self) -> list[str]:
+        """What the sessions of this runner spent their tokens on, from the
+        transcripts Claude Code keeps. Extra information: never an error."""
+        try:
+            spec = importlib.util.spec_from_file_location("harness_cost", COST)
+            cost = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(cost)
+            lines = cost.report(self.session_ids) if self.session_ids else []
+            return [line for line in lines if not line.startswith("no transcript")]
+        except Exception as exc:  # noqa: BLE001 - the run is done; this is only a summary
+            return [f"(no cost breakdown: {type(exc).__name__}: {exc})"]
 
     def loop(self) -> int:
         if self.start:

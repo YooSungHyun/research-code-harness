@@ -74,6 +74,11 @@ You are given the request, the project's `.harness/INTENT.md` and
 `.harness/PLAN.md` (a design and a checklist of items). Your own picture of a
 correct result comes first, as above; then read the two files.
 
+This job is done by reading: the request, the two files, and the records of
+the choices. Do not run the project, its tests or its prototypes: whether the
+thing works is the reviewer's question, later. A command that settles a doubt
+about a fact (does this file exist, what does this record say) is fine.
+
 - Does `INTENT.md` still say what the request says? Look for requirements that
   were dropped, softened, or added along the way.
 - Is every asked or implied thing, and every case, delivered by some item on
@@ -96,6 +101,12 @@ check: the project folder, or one track's worktree) and
 `.harness/VERIFICATION.md` in the project folder. Again: the request first,
 your own expectation, then the rest. Then use the result the way the person
 who asked would: run it, read it, try it. Do not judge it from descriptions.
+
+A reviewer has already walked every scenario and case; its notes and evidence
+are under `.harness/evidence/` (`.harness/INDEX.md` says which is which). You
+are not repeating that review. Use the result enough to answer the questions
+below for yourself: the main path as the asker would take it, and the cases
+you have a reason to doubt.
 
 - Go through the request phrase by phrase: is each thing there, working?
 - Go through the cases: was each one really verified, and does the evidence

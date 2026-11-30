@@ -176,6 +176,18 @@ class SessionStartHook(HookCase):
         self.assertIn(str(phases / "build.md"), text)
         self.assertIn(str(self.root / "projects" / "demo" / ".harness" / "STATUS.md"), text)
 
+    def test_after_a_compaction_the_session_is_sent_to_the_index_not_to_every_file(self):
+        # What a compaction drops is found again through the project's table of
+        # contents; without one, the hook does not point at a file that is not there.
+        project = make_project(self.root, status=header(phase="build", nxt="S2 second thing"), plan=PLAN)
+        self.assertNotIn("INDEX.md", self.context(source="compact"))
+        index = project / ".harness" / "INDEX.md"
+        index.write_text("server.py:63 do_POST - where a to-do is added\n")
+        text = self.context(source="compact")
+        self.assertIn(str(index), text)
+        self.assertIn("search it (grep)", text)
+        self.assertNotIn("INDEX.md", self.context(session="someone-else"))
+
     def test_other_sessions_see_unfinished_projects_listed(self):
         make_project(self.root, "alpha", status=header(session="old", phase="plan"))
         make_project(self.root, "beta", status=header(status="done", session="old"))

@@ -115,6 +115,9 @@ never bypass a hook.
 (`PLAN.md` itself is not in git: the tick is the record, the commit is the
 work. An item that changed no tracked file has nothing to commit.)
 
+If the item left something that will be looked for again (an evidence folder,
+a script, a result file, a decision), give it its line in `INDEX.md` now.
+
 Tick the moment the check has passed: not earlier, not at the end of the
 session, never several at once. The file is how anyone watching follows the
 work.

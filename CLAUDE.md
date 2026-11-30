@@ -129,6 +129,29 @@ tested and all reported. Route around what you cannot supply (a credential, a
 device) and report exactly what could not be done. Leave undone only what
 leaves this machine or cannot be taken back, and list it for them.
 
+**10. Time is free; tokens are not.** Everything a run handles is paid for
+three times: when it is written, when it enters a conversation, and again on
+every later call of that conversation. Two small requests cost $95 and $222
+that way, most of it in agents. None of it buys accuracy by itself, so spend
+where a wrong result would be caught and keep everything else small:
+
+- **Fewer, fuller calls.** Tool calls that do not depend on each other go in
+  one message; a sequence of shell steps goes in one command.
+- **Keep bulk out of the conversation.** Send long output to a file and print
+  the lines that answer your question (`... > run.log 2>&1; tail -n 20
+  run.log`). Find the place with `grep -n` and read that part of a file, not
+  the whole of it and not twice. Look a thing up in the project's
+  `.harness/INDEX.md` before you go searching for it.
+- **Write once.** Change a file with Edit instead of writing it out again. A
+  script you will run more than once goes into a file and takes arguments. A
+  record says a thing once, in a line.
+- **A picture where the picture is the evidence.** Take a screenshot at the
+  states a person would judge by eye and look at each of those; expectations
+  cover the steps in between.
+- **Check in proportion.** One check that fails when the work is wrong is
+  worth more than ten that restate it. Looking again at what was verified and
+  has not changed since buys nothing.
+
 ## How a run is organised
 
 ```
@@ -160,6 +183,13 @@ says what is done: one line per item under the heading `## Checklist`,
 `- [-] <ID> <title>` when it was closed without passing, with details as
 indented `key: value` bullets. That format is fixed so that people and tools
 can follow the work from the file.
+
+`.harness/INDEX.md` is the project's table of contents: one line for each
+record, piece of evidence, decision and place in the code that someone will
+want to find again, saying where it is and what it holds. It is searched
+(`grep -i <word> .harness/INDEX.md`), not read through, and it is how a
+session after a compaction, and every agent, gets to the one place it needs
+without reading everything again.
 
 Two hooks read both: one sends a session back to work while its project is
 `running` (and holds a project marked `done` that still has an open item or
@@ -199,8 +229,9 @@ should be run.
 ## Changing the harness itself
 
 - The code is small on purpose: the hook (`.claude/hooks/harness_hook.py`),
-  the browser driver, and the runner for unattended runs (`scripts/run.sh`,
-  which starts `scripts/run.py`).
+  the browser driver, the runner for unattended runs (`scripts/run.sh`,
+  which starts `scripts/run.py`), and `scripts/cost.py`, which says what a
+  session's money went on.
   Each has tests in `tests/`; run them all with
   `python3 -B -m unittest discover -s tests` after any change, and add a test
   for whatever you fix.
@@ -212,4 +243,6 @@ should be run.
   project's `STATUS.md`: the Stop hook would hold it.
 - Skills and agent prompts are instructions for a capable reader: explain the
   reason behind a rule.
-- Check a change to the run by running a small real request through it.
+- Check a change to the run by running a small real request through it, and
+  read what it cost with `scripts/cost.py`: a change to a guide changes what
+  every later run spends.

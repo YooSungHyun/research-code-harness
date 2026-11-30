@@ -267,6 +267,80 @@ class PilotRegressions(unittest.TestCase):
         self.assertIn("Write paths out in commands", self.text("CLAUDE.md"))
 
 
+class WhatARunCosts(unittest.TestCase):
+    """Two small requests cost $95 and $222. Measured from their transcripts:
+    three fifths was spent by agents, a fifth was thinking, 500 screenshots
+    were opened, and "delta" reviews cost as much as the review before them.
+    The prompt cache was already working (under $3 written twice), and a
+    smaller compaction window would have saved about 5%, so neither is the
+    fix: what is written, what enters a conversation and how often it is
+    called are."""
+
+    def text(self, *parts: str) -> str:
+        return (ROOT.joinpath(*parts)).read_text()
+
+    def test_everyone_is_told_that_tokens_are_paid_for(self):
+        rules = self.text("CLAUDE.md")
+        self.assertIn("**10. Time is free; tokens are not.**", rules)
+        for lever in ("Fewer, fuller calls", "Keep bulk out of the conversation", "Write once",
+                      "A picture where the picture is the evidence", "Check in proportion"):
+            self.assertIn(f"- **{lever}.**", rules)
+
+    def test_the_project_has_a_table_of_contents_and_everyone_is_sent_to_it(self):
+        skill = self.text(".claude/skills/harness/SKILL.md")
+        self.assertIn("## INDEX.md says where everything is", skill)
+        self.assertIn("`grep -i <word> .harness/INDEX.md`", skill)
+        understand = self.text(".claude/skills/harness/phases/understand.md")
+        self.assertIn("an `INDEX.md` that starts with", understand)
+        self.assertIn("## Where things are", understand)   # in the context file every agent is given
+        self.assertIn(".harness/INDEX.md", self.text("CLAUDE.md"))
+        for reader in (".claude/agents/reviewer.md", ".claude/agents/intent-checker.md",
+                       ".claude/skills/harness-resume/SKILL.md"):
+            self.assertIn(".harness/INDEX.md", self.text(reader), reader)
+        # the lines of the example are of the form the text describes: a place, then what it holds
+        example = next(b for b in fenced_blocks(ROOT / ".claude/skills/harness/SKILL.md") if "choice-input.md" in b)
+        for line in example.splitlines():
+            self.assertRegex(line, r"^\S+( \S+)? - \S")
+
+    def test_an_agent_is_given_edges_and_a_repeated_review_only_the_difference(self):
+        skill = self.text(".claude/skills/harness/SKILL.md")
+        self.assertIn("what an agent costs is set by its brief", skill)
+        verify = self.text(".claude/skills/harness/phases/verify.md")
+        self.assertIn("review of the difference, not the whole job again", verify)
+        reviewer = self.text(".claude/agents/reviewer.md")
+        self.assertIn("## When you are given earlier notes and a commit", reviewer)
+        self.assertIn("Do not review again what the difference cannot have reached", reviewer)
+        self.assertIn("not the\nwhole file", reviewer)   # the plan: its checklist and the items under review
+
+    def test_checks_of_meaning_read_and_checks_of_working_run(self):
+        checker = self.text(".claude/agents/intent-checker.md")
+        self.assertIn("This job is done by reading", checker)
+        self.assertIn("You\nare not repeating that review", checker)
+
+    def test_a_prototype_is_measured_not_finished(self):
+        self.assertIn("A prototype is a throwaway", self.text(".claude/skills/harness/phases/discover.md"))
+        self.assertIn("throwaway for one measurement", self.text(".claude/agents/scout.md"))
+
+    def test_screenshots_are_taken_where_the_eye_decides_and_all_of_those_are_looked_at(self):
+        files = [*GUIDES, *sorted(AGENTS.glob("*.md")), SKILLS / "harness-browser" / "SKILL.md"]
+        for path in files:
+            flat = " ".join(path.read_text().split())
+            self.assertNotIn("screenshot after each", flat, path.name)
+            self.assertNotIn("after each meaningful", flat, path.name)
+        browser = self.text(".claude/skills/harness-browser/SKILL.md")
+        self.assertIn("judge by eye", browser)
+        self.assertIn("Open each screenshot with the Read tool and look at it", browser)
+        self.assertIn("Look at every screenshot you took", self.text(".claude/agents/reviewer.md"))
+
+    def test_effort_has_one_knob(self):
+        # The runner sets it for the session; agents without a level of their
+        # own inherit it, so no agent definition pins one.
+        for path in sorted(AGENTS.glob("*.md")):
+            self.assertNotIn("effort", frontmatter(path), path.name)
+        self.assertIn("HARNESS_EFFORT", self.text("scripts/run.py"))
+        self.assertIn("HARNESS_EFFORT", self.text("README.md"))
+
+
 class FormatsMatchTheHook(unittest.TestCase):
     """What the guides show an agent to write is what the hook can read."""
 

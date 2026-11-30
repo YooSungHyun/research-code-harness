@@ -136,7 +136,9 @@ repository does not already track (a lock file, build folders, caches) goes
 into the exclude file, so it never ends up in a commit.
 
 **Then, in every case**, create `.harness/` with `STATUS.md` (the four header
-lines from the skill, `phase: understand`), and the project's context file:
+lines from the skill, `phase: understand`), an `INDEX.md` that starts with
+one line saying what it is (`# Index: where things are, one line each;
+search it, do not read it through`), and the project's context file:
 `CLAUDE.md` in the project folder, or `CLAUDE.local.md` if the repository is
 the user's (leave any `CLAUDE.md` of theirs as it is; it is loaded too, and
 its rules apply).
@@ -157,6 +159,11 @@ its rules apply).
 ## Notes
 <what must not be lost: conventions, traps. How things are now, not a
 history.>
+
+## Where things are
+`.harness/INDEX.md`: one line per record, piece of evidence, decision and
+place in the code. Search it (`grep -i <word> .harness/INDEX.md`) before
+reading files to find something.
 ```
 
 For a new project, commit the scaffold (`git add -A && git commit -q -m "chore: scaffold"`)
@@ -195,7 +202,10 @@ request touches, stage by stage; what the terms of the request correspond to in 
 where they could correspond to more than one thing); where new work should
 attach and which existing example to follow; what must not change and who
 depends on it; concrete conflict risks. Copy the "must not change" list and
-the commands that pass today into the project's context file.
+the commands that pass today into the project's context file. And put the
+places you will come back to into `INDEX.md` as you find them
+(`server.py:63 do_POST - where a to-do is added`): those lines are what saves
+you, and every agent after you, from reading the code again to find them.
 
 ## 5. Several readings of the request
 

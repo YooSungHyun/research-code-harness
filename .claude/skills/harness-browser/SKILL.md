@@ -137,9 +137,13 @@ exceptions; `--url <url>` just opens a page and captures it.
 
 Write the scenario from the user's point of view, from the scenario's
 description in the plan: the actions a person would take, then expectations
-about what they would see. Put a `screenshot` after each meaningful state
-change. Find selectors by reading the page (the application's templates, or a
-first `--url` run and `page.txt`), not by guessing.
+about what they would see. Put a `screenshot` at the states a person would
+judge by eye: where a scenario ends, where the layout matters, where an error
+is shown. The steps in between are covered by expectations, and every
+screenshot is an image somebody then has to open and look at, so a scenario
+usually needs two or three, not one per step. Find selectors by reading the
+page (the application's templates, or a first `--url` run and `page.txt`),
+not by guessing.
 
 **What the expectations cannot see.** "Visible" means rendered, not
 transparent, not clipped away and not moved off the page. The driver cannot

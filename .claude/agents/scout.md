@@ -57,7 +57,9 @@ fixed beforehand, and a folder for the prototype
 (`.harness/analysis/choice-<name>/<candidate>/` in the project: inside the
 project, outside git, and kept as the evidence for the decision). Build there
 the smallest thing that shows how this candidate does, and run it on that
-input. Measure each criterion as it was defined; do not add criteria that
+input. It is a throwaway for one measurement: no tests of its own, no tooling
+beyond what the criteria need, no polish. Measure each criterion once, as it
+was defined; do not add criteria that
 flatter the candidate, and report what went badly as plainly as what went
 well. Keep the commands and the output next to the prototype. You report on
 your candidate only; the comparison is made by whoever asked.

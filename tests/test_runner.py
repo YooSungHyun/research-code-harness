@@ -5,6 +5,7 @@ writes that id into the STATUS.md of the project it works on."""
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import signal
@@ -27,7 +28,7 @@ class RunnerCase(unittest.TestCase):
         self.root = Path(tempfile.mkdtemp(prefix="harness-run-")).resolve()
         self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
         (self.root / "scripts").mkdir()
-        for name in ("run.sh", "run.py"):
+        for name in ("run.sh", "run.py", "cost.py"):
             shutil.copy(RUNNER.with_name(name), self.root / "scripts" / name)
         (self.root / ".claude" / "hooks").mkdir(parents=True)
         shutil.copy(HOOK, self.root / ".claude" / "hooks" / HOOK.name)
@@ -149,6 +150,56 @@ class CarriesARunToDone(RunnerCase):
             self.assertRegex(out, rf"session {number} ended after \d+s \(exit 0\)")
         self.assertRegex(out, r"session 5 ended after \d+s \(exit 0, \$2\.25\)")
         self.assertIn("cost reported by 2 session(s) of this runner: $3.75", out)
+
+    def test_sessions_run_at_high_effort_unless_told_otherwise(self):
+        # Two runs at the owner's own `xhigh` setting cost $95 and $222, a fifth
+        # of it thinking. `high` is where this model is meant to start.
+        body = """
+            printf '%s\\n' "$@" > "$here/args-$n"
+            status demo-app done
+        """
+        def arguments(env):
+            (self.root / "count").unlink(missing_ok=True)
+            shutil.rmtree(self.projects / "demo-app", ignore_errors=True)
+            result = self.run_runner("build it", fake=self.stand_in(body), env=env)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            return (self.root / "args-1").read_text().split("\n")
+        args = arguments({})
+        self.assertEqual(args[args.index("--effort") + 1], "high")
+        args = arguments({"HARNESS_EFFORT": "XHigh"})
+        self.assertEqual(args[args.index("--effort") + 1], "xhigh")
+        self.assertNotIn("--effort", arguments({"HARNESS_EFFORT": "inherit"}))
+        (self.root / "count").unlink()
+        refused = self.run_runner("build it", fake=self.stand_in(body), env={"HARNESS_EFFORT": "extreme"})
+        self.assertEqual(refused.returncode, 2)
+        self.assertIn("HARNESS_EFFORT", refused.stderr)
+        self.assertFalse((self.root / "count").exists(), "a session was started with a setting that cannot work")
+
+    def test_a_finished_run_says_what_the_money_went_on(self):
+        # The total alone does not say what to change. The breakdown comes from
+        # the transcripts Claude Code keeps; without them the run still ends well.
+        fake = self.stand_in("status demo-app done; plan demo-app '[x] S1 one'")
+        plain = self.run_runner("build it", fake=fake, env={"CLAUDE_CONFIG_DIR": str(self.root / "nowhere")})
+        self.assertEqual(plain.returncode, 0, plain.stdout + plain.stderr)
+        self.assertNotIn("no transcript", plain.stdout)
+        self.assertNotIn("cost breakdown", plain.stdout)
+
+        (self.root / "count").unlink()
+        shutil.rmtree(self.projects / "demo-app")
+        kept = self.root / "config" / "projects" / "-some-folder"
+        (kept / "sess-1" / "subagents").mkdir(parents=True)
+        def call(ident, output, read):
+            return json.dumps({"type": "assistant", "message": {
+                "id": ident, "model": "claude-fable-5-2", "content": [],
+                "usage": {"input_tokens": 0, "output_tokens": output, "cache_read_input_tokens": read}}})
+        (kept / "sess-1.jsonl").write_text(call("m1", 1_000_000, 10_000_000) + "\n")
+        (kept / "sess-1" / "subagents" / "agent-a.jsonl").write_text(call("m2", 500_000, 0) + "\n")
+        (kept / "sess-1" / "subagents" / "agent-a.meta.json").write_text('{"agentType": "reviewer"}')
+        result = self.run_runner("build it", fake=fake, env={"CLAUDE_CONFIG_DIR": str(self.root / "config")})
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("$62.00 in 1 session(s): written $60.00", result.stdout)
+        self.assertRegex(result.stdout, r"main +1 +1 +42\.00 +68%")
+        self.assertRegex(result.stdout, r"reviewer +1 +1 +20\.00 +32%")
 
     def test_sessions_get_a_clean_identity_and_unlimited_background_wait(self):
         fake = self.stand_in("status demo-app done")

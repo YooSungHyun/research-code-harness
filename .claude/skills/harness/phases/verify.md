@@ -34,8 +34,10 @@ result as a user would: a web UI is driven in a real browser (`ego-browser`
 where it is installed, the bundled Playwright driver otherwise) with
 screenshots, through every demo scenario of the plan; a command-line tool is
 run in a terminal; research claims are traced to results and opened sources.
-Give it the work, not your account of it. When it returns, open the
-screenshots yourself before accepting a pass.
+Give it the work, not your account of it, and say how much is enough: the
+demo scenarios of the plan and the cases a user would meet, each once. When
+it returns, open the screenshots its verdict rests on yourself (the end
+state of each scenario, not every step) before accepting a pass.
 
 **Every case verified.** Write `.harness/VERIFICATION.md` with one row per
 case in `INTENT.md`:
@@ -114,7 +116,14 @@ finding yourself, then:
 4. Note it under "Changes", set `phase: build`, and work the open items in
    order as in `build.md`. Mark the issue `resolved` when it is.
 5. The verification items then come up again in their turn. A review or a
-   request check that is repeated is done by a fresh agent.
+   request check that is repeated is done by a fresh agent, and it is a
+   review of the difference, not the whole job again: give it the earlier
+   notes, the commit they were written against, and the instruction to
+   settle three things only: is each finding fixed, did the fix damage
+   anything it touches, do the checks still pass. What the change cannot
+   have reached was reviewed already. (Two such "delta" reviews once cost as
+   much as the full review before them, because nothing told them to stop
+   there.) The clean run is repeated in full; it is a command, not a review.
 
 **It asks for more than the request.** A finding about something `INTENT.md`
 lists under "Not asked", or about a fault that was there before this work and

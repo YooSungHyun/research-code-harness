@@ -545,10 +545,16 @@ def session_start(payload: dict) -> dict:
         try:
             state = status.get("status", "")
             if status.get("session") == session and state not in ("waiting", "done"):
+                index = project / ".harness" / "INDEX.md"
+                lookup = (
+                    f" Where everything else is, is in {index}: search it (grep) and open "
+                    "the one place it names, instead of reading the records and the code again."
+                    if index.is_file() else ""
+                )
                 lines.append(
                     f"This session is working on {describe(project, status)}. Read "
                     f"{project / '.harness' / 'STATUS.md'} and {guide(status.get('phase', ''))}, "
-                    "then continue without asking the user."
+                    f"then continue without asking the user.{lookup}"
                 )
             elif state != "done":
                 lines.append(f"Unfinished: {describe(project, status)}")
