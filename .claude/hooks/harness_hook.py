@@ -22,95 +22,268 @@ session-start  Tells a new, resumed or compacted session which project it is
                working on and where to pick up, or lists unfinished projects.
 
 Standard library only. Any error lets the session stop: a broken hook must
-never trap it.
+never trap it. The files are written by hand by an agent, so they are read
+forgivingly, and where a file is malformed the reading errs towards holding
+the session: an open item seen where there is none can be corrected by the
+session, a run that ends unnoticed cannot.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
+import stat
 import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path(os.environ.get("CLAUDE_PROJECT_DIR") or Path(__file__).resolve().parents[2])
 PROJECTS = ROOT / "projects"
 PHASES = ROOT / ".claude" / "skills" / "harness" / "phases"
+PHASE_NAMES = ("understand", "discover", "plan", "build", "verify", "report")
+HEADER_KEYS = ("status", "session", "phase", "next", "note")
+OPEN, DONE, CLOSED = " ", "x", "-"  # `- [ ]` open, `- [x]` passed, `- [-]` closed without passing
+SHOWN = 20  # entries listed in a message before "and N more"
+
+
+def limit(name: str, default: int) -> int:
+    """A positive whole number from the environment; anything else means the default."""
+    raw = os.environ.get(name, "").strip()
+    return int(raw) if raw.isascii() and raw.isdigit() and int(raw) > 0 else default
+
+
 # Stops in a row with nothing changing: from STUCK_AT on, the session is told to
 # change the plan instead of trying again; beyond IDLE_LIMIT it is let go.
-STUCK_AT = int(os.environ.get("HARNESS_STUCK_STOPS", "3"))
-IDLE_LIMIT = int(os.environ.get("HARNESS_IDLE_STOPS", "10"))
+STUCK_AT = limit("HARNESS_STUCK_STOPS", 3)
+IDLE_LIMIT = limit("HARNESS_IDLE_STOPS", 10)
+
+
+# ---------------------------------------------------------------- reading files
+
+def read_text(path: Path, most: int = 8_000_000) -> str:
+    """The start of a regular file as text, or '' (never a pipe, never an error)."""
+    try:
+        if not path.is_file():
+            return ""
+        with open(path, "rb") as stream:
+            return stream.read(most).decode("utf-8-sig", errors="replace")
+    except OSError:
+        return ""
+
+
+def split_lines(text: str) -> list[str]:
+    return text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+
+
+def without_comments(text: str) -> str:
+    """The text with closed HTML comments removed (format examples live in them)."""
+    parts, at = [], 0
+    while True:
+        start = text.find("<!--", at)
+        end = text.find("-->", start + 4) if start != -1 else -1
+        if end == -1:
+            parts.append(text[at:])
+            return "".join(parts)
+        parts.append(text[at:start])
+        at = end + 3
+
+
+def outside_fences(lines: list[str]) -> tuple[list[tuple[int, str]], bool]:
+    """(index, line) for the lines outside fenced code blocks, and whether a fence
+    was still open at the end (then the file is malformed and the caller should
+    not trust the fences)."""
+    kept, fence = [], ""
+    for index, line in enumerate(lines):
+        marker = re.match(r"(`{3,}|~{3,})(.*)$", line.strip())
+        if fence:
+            if marker and marker.group(1)[0] == fence[0] and len(marker.group(1)) >= len(fence) \
+                    and not marker.group(2).strip():
+                fence = ""
+            continue
+        if marker and marker.group(1)[0] not in marker.group(2):  # not `inline code` on one line
+            fence = marker.group(1)
+            continue
+        kept.append((index, line))
+    return kept, bool(fence)
+
+
+# ------------------------------------------------------------------- STATUS.md
+
+def field(line: str) -> tuple[str, str] | None:
+    """A `key: value` line of the header as (key, value), however it is decorated."""
+    line = line.replace("​", "").replace("﻿", "").strip()
+    line = re.sub(r"^(>\s*)+", "", line)
+    line = re.sub(r"^[-*+]\s+", "", line)
+    match = re.match(r"^([^:：]{1,40})[:：](.*)$", line)
+    if not match:
+        return None
+    key = re.sub(r"[\s_-]+", " ", match.group(1).strip(" *_`\t")).lower()
+    if not re.fullmatch(r"[a-z]+( [a-z]+){0,2}", key):
+        return None
+    key = {"session id": "session", "sessionid": "session"}.get(key, key)
+    value = re.sub(r"^\*+\s*", "", match.group(2).strip())  # the rest of `**key:** value`
+    if key in ("status", "session", "phase"):
+        value = value.strip(" *_`\"'")
+    if key in ("status", "session"):
+        value = (value.split() or [""])[0].strip("*_`\"'.,;()|")
+    if key == "status":
+        value = value.lower()
+    return key, value
+
+
+def header(lines: list[str]) -> list[tuple[int, str, str]]:
+    """(line index, key, value) for the fields of the header: the first block of
+    `key: value` lines that has one of the known keys. Blank lines, a title,
+    fence markers and `---` around it are tolerated; the first other line after
+    it ends it, so the notes below are never taken for fields."""
+    found: list[tuple[int, str, str]] = []
+    skipped = 0
+    for index, raw in enumerate(lines):
+        line = raw.strip()
+        if not line or line.startswith(("```", "~~~")) or re.fullmatch(r"-{3,}", line):
+            continue
+        parsed = field(raw)
+        if found:
+            if parsed is None:
+                break
+            if parsed[0] in HEADER_KEYS:
+                found.append((index, *parsed))
+            continue
+        if parsed and parsed[0] in HEADER_KEYS:
+            found.append((index, *parsed))
+            continue
+        skipped += 1  # a title or an introduction before the header
+        if skipped > 10 or re.match(r"#{2,}", line):
+            break
+    return found
 
 
 def read_status(project: Path) -> dict:
-    """The `key: value` lines at the top of STATUS.md (up to the first blank line)."""
+    """The header fields of STATUS.md, the first occurrence of each."""
     fields: dict = {}
-    try:
-        lines = (project / ".harness" / "STATUS.md").read_text(errors="replace").splitlines()
-    except OSError:
-        return fields
-    for line in lines:
-        if not line.strip() or line.lstrip().startswith("#"):
-            if fields:
-                break
-            continue  # a title or blank lines before the header are fine
-        key, sep, value = line.partition(":")
-        if not sep or " " in key.strip():
-            break
-        fields[key.strip().lower()] = value.strip()
+    text = read_text(project / ".harness" / "STATUS.md", 262_144)
+    for _index, key, value in header(split_lines(text)):
+        fields.setdefault(key, value)
     return fields
 
 
 def projects() -> list[tuple[Path, dict]]:
-    if not PROJECTS.is_dir():
+    try:
+        entries = sorted(PROJECTS.iterdir())
+    except OSError:
         return []
     found = []
-    for project in sorted(PROJECTS.iterdir()):
-        status = read_status(project) if project.is_dir() else {}
+    for project in entries:
+        try:
+            status = read_status(project)
+        except Exception:  # noqa: BLE001 - one unreadable project must not hide the others
+            status = {}
         if status:
             found.append((project, status))
     return found
 
 
-def installed_tooling(project: Path) -> list[str]:
-    """Things the harness installed for this project and has not removed yet."""
+def write_whole(path: Path, data: bytes) -> bool:
+    """Replace a file in one step, so a reader or a second writer never sees half of it."""
     try:
-        text = (project / ".harness" / "TOOLING.md").read_text(errors="replace")
+        handle, temporary = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
     except OSError:
-        return []
-    # Format examples inside HTML comments or code fences are not entries.
-    text = re.sub(r"<!--.*?-->", "", text, flags=re.DOTALL)
-    text = re.sub(r"^(```|~~~).*?^\1[^\n]*$", "", text, flags=re.DOTALL | re.MULTILINE)
-    return [
-        ln.strip()[2:].strip()
-        for ln in text.splitlines()
-        if ln.strip().lower().startswith("- [installed]")
-    ]
+        try:  # the folder is read-only; the file itself may still be writable
+            path.write_bytes(data)
+            return True
+        except OSError:
+            return False
+    try:
+        with os.fdopen(handle, "wb") as stream:
+            stream.write(data)
+        if path.exists():
+            os.chmod(temporary, stat.S_IMODE(path.stat().st_mode))
+            if not os.access(path, os.W_OK):
+                raise PermissionError(path)  # a read-only file stays as its owner left it
+        os.replace(temporary, path)
+        return True
+    except OSError:
+        try:
+            os.unlink(temporary)
+        except OSError:
+            pass
+        return False
 
 
-ITEM = re.compile(r"^- \[( |x|X|-)\] (\S+) ?(.*)$")
-OPEN, DONE, CLOSED = " ", "x", "-"  # `- [ ]` open, `- [x]` passed, `- [-]` closed without passing
+def set_waiting(project: Path, note: str) -> bool:
+    """Mark the project `waiting` in its header, leaving everything below the
+    header exactly as it was. False when the file could not be rewritten."""
+    try:
+        target = (project / ".harness" / "STATUS.md").resolve()  # a symlink stays a symlink
+        text = target.read_bytes().decode("utf-8", errors="surrogateescape")
+        newline = "\r\n" if "\r\n" in text else "\n"
+        lines = split_lines(text)
+        fields = header(lines)
+        at = next((index for index, key, _value in fields if key == "status"), None)
+        if at is None:
+            return False
+        noted = next((index for index, key, _value in fields if key == "note"), None)
+        lines[at] = "status: waiting"
+        if noted is None:
+            lines.insert(at + 1, f"note: {note}")
+        else:
+            lines[noted] = f"note: {note}"
+        return write_whole(target, newline.join(lines).encode("utf-8", errors="surrogateescape"))
+    except (OSError, ValueError):
+        return False
+
+
+# --------------------------------------------------------------------- PLAN.md
+
+BOX = re.compile(r"^ ?(?:[-*+]|\d+[.)])\s*\[[ \t ]*([xX✓✔~-]?)[ \t ]*\](?!\()\s*(.*)$")
+HEADING = re.compile(r"^\s{0,3}(#{1,6})\s*(.*?)[\s#]*$")
+MARKS = {"": OPEN, "x": DONE, "✓": DONE, "✔": DONE, "-": CLOSED, "~": CLOSED}
+CHECKLIST, CHANGES = ("checklist", "체크리스트"), ("changes", "변경")
+
+
+def section(line: str) -> tuple[int, str] | None:
+    """(level, title in lower case) when the line is a heading."""
+    match = HEADING.match(line)
+    if match:
+        level, text = len(match.group(1)), match.group(2)
+    else:
+        bold = re.fullmatch(r"\s*\*\*(.+?)\*\*:?\s*", line)  # a bold line used as a heading
+        if not bold:
+            return None
+        level, text = 2, bold.group(1)
+    return level, re.sub(r"^[\d.)\s]+", "", text).strip(" :*_`").lower()
+
+
+def items_of(lines: list[tuple[int, str]]) -> list[tuple[str, str, str]]:
+    named = any((found := section(line)) and found[1].startswith(CHECKLIST) for _i, line in lines)
+    inside, level, items = not named, 0, []
+    for _index, line in lines:
+        heading = section(line)
+        if heading:
+            if heading[1].startswith(CHECKLIST):
+                inside, level = True, heading[0]
+            elif named and inside and (heading[0] < level or heading[1].startswith(CHANGES)):
+                inside = False
+            continue
+        match = BOX.match(re.sub(r"^(>\s*)+", "", line)) if inside else None
+        if match:
+            ident, _, title = match.group(2).strip().partition(" ")
+            ident = ident.strip("*_`").rstrip(":.") or "?"
+            items.append((MARKS[match.group(1).lower()], ident, title.strip()))
+    return items
 
 
 def checklist(project: Path) -> list[tuple[str, str, str]]:
-    """The items under `## Checklist` in PLAN.md: (mark, id, title)."""
-    try:
-        text = (project / ".harness" / "PLAN.md").read_text(errors="replace")
-    except OSError:
-        return []
-    items, inside, fenced = [], False, False
-    for line in text.splitlines():
-        if line.startswith(("```", "~~~")):
-            fenced = not fenced
-            continue
-        if fenced:
-            continue
-        if line.startswith("## "):
-            inside = line[3:].strip().lower() == "checklist"
-            continue
-        match = ITEM.match(line) if inside else None
-        if match:
-            items.append((match.group(1).lower(), match.group(2), match.group(3).strip()))
+    """The items of PLAN.md's checklist as (mark, id, title): the top-level
+    checkboxes from the heading `## Checklist` down to `## Changes`. Without
+    such a heading, every top-level checkbox in the file."""
+    lines = split_lines(without_comments(read_text(project / ".harness" / "PLAN.md")))
+    kept, unclosed = outside_fences(lines)
+    items = [] if unclosed else items_of(kept)
+    if not items:  # an unclosed fence, or a checklist pasted inside one: do not trust the fences
+        items = items_of(list(enumerate(lines)))
     return items
 
 
@@ -136,148 +309,230 @@ def progress(project: Path) -> str:
     line = f"checklist {sum(mark == DONE for mark, _i, _t in items)}/{len(items)} ticked"
     if closed:
         line += f", {closed} closed without passing"
-    return line + (f"; first open item: {still_open[0]}" if still_open else "; nothing open")
+    return line + (f"; first open item: {still_open[0][:200]}" if still_open else "; nothing open")
 
 
-def newest_change(project: Path) -> float:
-    newest = 0.0
-    for path in (project / ".harness").rglob("*"):
-        try:
-            newest = max(newest, path.stat().st_mtime)
-        except OSError:
+# ------------------------------------------------------------------ TOOLING.md
+
+def installed_tooling(project: Path) -> list[str]:
+    """Things the harness installed for this project and has not removed yet."""
+    lines = split_lines(without_comments(read_text(project / ".harness" / "TOOLING.md")))
+    kept, unclosed = outside_fences(lines)
+    found = []
+    for _index, line in (list(enumerate(lines)) if unclosed else kept):
+        text = line.strip()
+        if text.startswith("~~"):  # a struck-through line is history
             continue
-    return newest
+        text = re.sub(r"^(>\s*)+", "", text)
+        text = re.sub(r"^([-*+]|\d+[.)])\s*", "", text)
+        text = re.sub(r"^\[[ xX]\]\s*", "", text).lstrip("*_` ")
+        match = re.match(r"\[\s*installed\s*\]\s*(.*)$", text, flags=re.IGNORECASE)
+        if not match:
+            continue
+        rest = match.group(1).lstrip("*_` ")
+        legend = rest.startswith(("=", "->", "→", ":")) or not rest.strip(". ")
+        placeholder = re.search(r"<[A-Za-z][^<>]{0,40}>", rest)
+        if legend or placeholder or "~~" in rest or "[removed]" in rest.lower():
+            continue  # an explanation of the format, an example, or an entry already struck out
+        found.append(f"[installed] {rest}")
+    return found
 
 
-def idle_count(session: str, project: Path) -> int:
-    """How many stops in a row found the project's records unchanged."""
-    safe = "".join(c if c.isalnum() or c in "-_" else "_" for c in session)[:100]
-    path = PROJECTS / ".sessions" / f"{safe}.json"
-    marker = newest_change(project)
-    try:
-        previous = json.loads(path.read_text())
-    except (OSError, ValueError):
-        previous = {}
-    same = previous.get("project") == project.name and previous.get("marker") == marker
-    count = previous.get("idle", 0) + 1 if same else 1
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps({"project": project.name, "marker": marker, "idle": count}))
-    return count
+# ----------------------------------------------------------- counting idle stops
+
+UNWALKED = {".git", ".venv", "node_modules", "__pycache__", ".pytest_cache", ".ruff_cache",
+            ".mypy_cache"}
 
 
-def set_waiting(project: Path, note: str) -> None:
-    path = project / ".harness" / "STATUS.md"
-    lines = path.read_text().splitlines()
-    out, noted = [], False
-    for line in lines:
-        key = line.partition(":")[0].strip().lower()
-        if key == "status":
-            out.append("status: waiting")
-        elif key == "note":
-            out.append(f"note: {note}")
-            noted = True
-        else:
-            out.append(line)
-    if not noted:
-        index = next((i for i, ln in enumerate(out) if ln.startswith("status:")), 0)
-        out.insert(index + 1, f"note: {note}")
-    path.write_text("\n".join(out) + "\n")
+def fingerprint(project: Path) -> str:
+    """Changes when the project changes: the content of the records, and the
+    size and time of every other file. Writing a record again with the same
+    content is not a change, and neither is one file with a clock far ahead."""
+    digest = hashlib.sha1()
+    records = os.path.join(project, ".harness")
+    seen = 0
+    for folder, folders, files in os.walk(project):
+        folders[:] = sorted(name for name in folders if name not in UNWALKED)
+        for name in sorted(files):
+            path = os.path.join(folder, name)
+            try:
+                info = os.lstat(path)
+            except OSError:
+                continue
+            seen += 1
+            digest.update(os.path.relpath(path, project).encode("utf-8", "surrogateescape"))
+            if folder == records and stat.S_ISREG(info.st_mode) and info.st_size <= 2_000_000:
+                try:
+                    with open(path, "rb") as stream:
+                        digest.update(stream.read())
+                    continue
+                except OSError:
+                    pass
+            digest.update(f"|{info.st_size}|{info.st_mtime_ns}|".encode())
+        if seen > 200_000:
+            break  # a huge tree: what was seen is enough to notice ordinary work
+    return digest.hexdigest()
 
+
+def idle_count(session: str, project: Path) -> int | None:
+    """How many stops in a row found the project unchanged. None when the count
+    cannot be kept anywhere: then nothing may be held, because without a count
+    a stuck session would be held for ever."""
+    name = hashlib.sha1(session.encode("utf-8", "surrogateescape")).hexdigest()[:20] + ".json"
+    marker = fingerprint(project)
+    fallback = Path(tempfile.gettempdir()) / f"harness-sessions-{os.getuid()}"
+    for folder in (PROJECTS / ".sessions", fallback):
+        path = folder / name
+        try:
+            stored = json.loads(path.read_text()) if path.is_file() else {}
+        except (OSError, ValueError):
+            stored = {}
+        if not isinstance(stored, dict):
+            stored = {}
+        previous = stored.get(project.name)
+        previous = previous if isinstance(previous, dict) else {}
+        earlier = previous.get("idle")
+        earlier = earlier if isinstance(earlier, int) and not isinstance(earlier, bool) else 0
+        count = earlier + 1 if previous.get("marker") == marker else 1
+        stored[project.name] = {"marker": marker, "idle": count}
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+            if write_whole(path, json.dumps(stored).encode()):
+                return count
+        except OSError:
+            pass
+    return None
+
+
+# -------------------------------------------------------------------- messages
 
 def guide(phase: str) -> Path:
-    path = PHASES / f"{phase}.md"
-    return path if path.is_file() else ROOT / ".claude" / "skills" / "harness" / "SKILL.md"
+    word = re.match(r"[^a-z]*([a-z]+)", str(phase).lower())
+    name = word.group(1) if word else ""
+    if name in PHASE_NAMES and (PHASES / f"{name}.md").is_file():
+        return PHASES / f"{name}.md"
+    return ROOT / ".claude" / "skills" / "harness" / "SKILL.md"
+
+
+def listed(entries: list[str], joiner: str) -> str:
+    shown = [entry[:300] for entry in entries[:SHOWN]]
+    if len(entries) > SHOWN:
+        shown.append(f"... and {len(entries) - SHOWN} more")
+    return joiner.join(shown)
 
 
 def describe(project: Path, status: dict) -> str:
     text = (
-        f"projects/{project.name} - status {status.get('status', '?')}, "
-        f"phase {status.get('phase', '?')}, next: {status.get('next', '(not recorded)')}"
+        f"projects/{project.name} - status {status.get('status') or '?'}, "
+        f"phase {str(status.get('phase') or '?')[:80]}, "
+        f"next: {str(status.get('next') or '(not recorded)')[:600]}"
     )
     done = progress(project)
     return f"{text} ({done})" if done else text
 
 
+def judge(session: str, project: Path, status: dict, work_pending: bool) -> tuple[str, str] | None:
+    """What one project means for a session that wants to stop: ("block", reason)
+    sends it back to work, ("note", message) lets it go with a message, None
+    means the project does not hold it."""
+    state = status.get("status", "")
+    if state == "waiting":
+        return None
+    items = checklist(project) if state == "done" else []
+    unticked = [f"{ident} {title}".strip() for mark, ident, title in items if mark == OPEN]
+    leftovers = installed_tooling(project) if state == "done" else []
+    if state == "done" and not leftovers and not unticked:
+        return None
+    if work_pending:
+        return None  # waiting for work that will wake the session up again
+    name = project.name
+    status_file = project / ".harness" / "STATUS.md"
+    idle = idle_count(session, project)
+    if idle is None:
+        return ("note", f"[harness] projects/{name} is not finished, but the hook has no "
+                        "writable place to count idle stops, so it does not hold the session. "
+                        f"/harness-resume {name} continues it.")
+    if idle > IDLE_LIMIT:
+        if state != "done":
+            recorded = set_waiting(project, f"stopped {IDLE_LIMIT} times with nothing changing")
+            return ("note", f"[harness] projects/{name}: the session stopped {IDLE_LIMIT} times "
+                            "with nothing changing, so it is no longer held"
+                            + (" and the project is set to `waiting`. " if recorded else
+                               f" (the status in {status_file} could not be rewritten). ")
+                            + f"/harness-resume {name} continues it.")
+        message = f"[harness] projects/{name} is marked done, but "
+        if unticked:
+            message += f"{len(unticked)} checklist item(s) are still open: " + listed(unticked, "; ")
+        if leftovers:
+            message += (" and " if unticked else "") + (
+                "tooling installed for it was NOT removed: " + listed(leftovers, "; "))
+        return ("note", message)
+    if unticked:
+        return ("block", f"[harness] projects/{name} is marked done, but its checklist "
+                         f"({project / '.harness' / 'PLAN.md'}) still has open items:\n- "
+                         + listed(unticked, "\n- ")
+                         + "\nThe run is finished only when no item is open. Set `status: "
+                         "running`, then do each open item and tick it. An item that cannot "
+                         "pass in this run is not ticked and not deleted: close it as the plan "
+                         "guide says (`- [-]` with a `closed:` line saying what was tried and "
+                         "why), and the report lists it as still open.")
+    if leftovers:
+        return ("block", f"[harness] projects/{name} is done, but tooling installed for it is "
+                         "still present and must be removed before you stop:\n- "
+                         + listed(leftovers, "\n- ")
+                         + "\nRemove each one, confirm it is gone, and change its line in "
+                         f"{project / '.harness' / 'TOOLING.md'} from `[installed]` to `[removed]`.")
+    reason = (
+        f"[harness] {describe(project, status)}\n"
+        "The project is not finished, so do not stop. Continue from `next`. "
+        f"Guide for this phase: {guide(status.get('phase', ''))} "
+        f"(read it if it is not in your context); state: {status_file}.\n"
+        "Nobody is there to ask: whatever is open, decide it, record the "
+        "decision and its reason, and go on. The run ends only with "
+        "`status: done`, after the report, with no checklist item open."
+    )
+    if state != "running":
+        reason += (
+            f"\nThe status line of {status_file} reads `{state[:40]}`. The hooks and the "
+            "runner understand only `running`, `waiting` and `done`: write `status: running` "
+            "while the work goes on."
+        )
+    if idle >= STUCK_AT:
+        reason += (
+            f"\nYou have now stopped {idle} times with nothing changing in the "
+            "project. Do not try the same thing again and do not wait for anyone. "
+            "If the current item cannot be done as written, change the plan: split "
+            "it, replace it, route around the obstacle, or close it as not achieved "
+            "(`- [-]`), noting why under \"Changes\" and in ISSUES.md, then take the "
+            "next item. If nothing is left that can be done, write the report, "
+            "which says plainly what was not achieved, and set `status: done`."
+        )
+    return ("block", reason)
+
+
 def stop(payload: dict) -> dict | None:
     session = payload.get("session_id")
-    if not session:
+    if not isinstance(session, str) or not session.strip():
         return None
-    mine = [(p, s) for p, s in projects() if s.get("session") == session]
-    for project, status in mine:
-        state = status.get("status")
-        leftovers = installed_tooling(project) if state == "done" else []
-        unticked = (
-            [f"{i} {t}".strip() for mark, i, t in checklist(project) if mark == OPEN]
-            if state == "done"
-            else []
-        )
-        if state != "running" and not leftovers and not unticked:
+    session = session.strip()
+    work_pending = any(isinstance(payload.get(key), list) and payload.get(key)
+                       for key in ("background_tasks", "session_crons"))
+    block, notes = None, []
+    for project, status in projects():  # every project of this session has its say
+        if status.get("session") != session:
             continue
-        if payload.get("background_tasks") or payload.get("session_crons"):
-            return None  # waiting for work that will wake the session up again
-        idle = idle_count(session, project)
-        if idle > IDLE_LIMIT:
-            if state == "running":
-                set_waiting(project, f"stopped {IDLE_LIMIT} times with nothing changing")
-                message = (
-                    f"[harness] projects/{project.name} set to `waiting`: the session "
-                    f"stopped {IDLE_LIMIT} times with nothing changing. "
-                    f"/harness-resume {project.name} continues it."
-                )
-            else:
-                message = f"[harness] projects/{project.name} is marked done, but "
-                if unticked:
-                    message += f"{len(unticked)} checklist item(s) are still open: " + "; ".join(
-                        unticked
-                    )
-                if leftovers:
-                    message += (" and " if unticked else "") + (
-                        "tooling installed for it was NOT removed: " + "; ".join(leftovers)
-                    )
-            return {"systemMessage": message}
-        status_file = project / ".harness" / "STATUS.md"
-        if unticked:
-            reason = (
-                f"[harness] projects/{project.name} is marked done, but its checklist "
-                f"({project / '.harness' / 'PLAN.md'}) still has open items:\n- "
-                + "\n- ".join(unticked)
-                + "\nThe run is finished only when no item is open. Set `status: "
-                "running`, then do each open item and tick it. An item that cannot "
-                "pass in this run is not ticked and not deleted: close it as the plan "
-                "guide says (`- [-]` with a `closed:` line saying what was tried and "
-                "why), and the report lists it as still open."
-            )
-        elif leftovers:
-            reason = (
-                f"[harness] projects/{project.name} is done, but tooling installed for it "
-                "is still present and must be removed before you stop:\n- "
-                + "\n- ".join(leftovers)
-                + f"\nRemove each one, confirm it is gone, and change its line in "
-                f"{project / '.harness' / 'TOOLING.md'} from `[installed]` to `[removed]`."
-            )
-        else:
-            reason = (
-                f"[harness] {describe(project, status)}\n"
-                "The project is not finished, so do not stop. Continue from `next`. "
-                f"Guide for this phase: {guide(status.get('phase', ''))} "
-                f"(read it if it is not in your context); state: {status_file}.\n"
-                "Nobody is there to ask: whatever is open, decide it, record the "
-                "decision and its reason, and go on. The run ends only with "
-                "`status: done`, after the report, with no checklist item open."
-            )
-            if idle >= STUCK_AT:
-                reason += (
-                    f"\nYou have now stopped {idle} times with nothing changing in the "
-                    "project's records. Do not try the same thing again and do not "
-                    "wait for anyone. If the current item cannot be done as written, "
-                    "change the plan: split it, replace it, or route around the "
-                    "obstacle, noting why under \"Changes\" and in ISSUES.md, then "
-                    "take the next item. If nothing is left that can be done, write "
-                    "the report, which says plainly what was not achieved, and set "
-                    "`status: done`."
-                )
-        return {"decision": "block", "reason": reason}
-    return None
+        try:
+            verdict = judge(session, project, status, work_pending)
+        except Exception as exc:  # noqa: BLE001 - one broken project must not decide for the rest
+            verdict = ("note", f"[harness] projects/{project.name} could not be checked "
+                               f"({type(exc).__name__}: {exc}); it does not hold the session.")
+        if verdict and verdict[0] == "block":
+            block = block or verdict[1]
+        elif verdict:
+            notes.append(verdict[1])
+    if block:
+        return {"decision": "block", "reason": "\n".join([block, *notes])}
+    return {"systemMessage": "\n".join(notes)} if notes else None
 
 
 def session_start(payload: dict) -> dict:
@@ -287,23 +542,27 @@ def session_start(payload: dict) -> dict:
         "(see CLAUDE.md). New work: the `harness` skill. Earlier work: `harness-resume`."
     ]
     for project, status in projects():
-        leftovers = installed_tooling(project)
-        if status.get("session") == session and status.get("status") == "running":
-            lines.append(
-                f"This session is working on {describe(project, status)}. Read "
-                f"{project / '.harness' / 'STATUS.md'} and {guide(status.get('phase', ''))}, "
-                "then continue without asking the user."
-            )
-        elif status.get("status") != "done":
-            lines.append(f"Unfinished: {describe(project, status)}")
-        if leftovers:
-            # Whatever the state: an interrupted run must not leave a plugin behind unnoticed.
-            state = "is done but" if status.get("status") == "done" else "still has"
-            lines.append(
-                f"projects/{project.name} {state} tooling the harness installed for it; it is "
-                "to be removed as soon as the work that needed it is over (the removal command "
-                "is on each line of its .harness/TOOLING.md): " + "; ".join(leftovers)
-            )
+        try:
+            state = status.get("status", "")
+            if status.get("session") == session and state not in ("waiting", "done"):
+                lines.append(
+                    f"This session is working on {describe(project, status)}. Read "
+                    f"{project / '.harness' / 'STATUS.md'} and {guide(status.get('phase', ''))}, "
+                    "then continue without asking the user."
+                )
+            elif state != "done":
+                lines.append(f"Unfinished: {describe(project, status)}")
+            leftovers = installed_tooling(project)
+            if leftovers:
+                # Whatever the state: an interrupted run must not leave a plugin behind unnoticed.
+                has = "is done but" if state == "done" else "still has"
+                lines.append(
+                    f"projects/{project.name} {has} tooling the harness installed for it; it is "
+                    "to be removed as soon as the work that needed it is over (the removal "
+                    "command is on each line of its .harness/TOOLING.md): " + listed(leftovers, "; ")
+                )
+        except Exception as exc:  # noqa: BLE001 - one broken project must not hide the others
+            lines.append(f"projects/{project.name} could not be read ({type(exc).__name__}).")
     return {
         "hookSpecificOutput": {
             "hookEventName": "SessionStart",
@@ -313,18 +572,32 @@ def session_start(payload: dict) -> dict:
 
 
 def main() -> int:
-    event = sys.argv[1] if len(sys.argv) > 1 else ""
+    event = (sys.argv[1] if len(sys.argv) > 1 else "").lower().replace("_", "-")
     try:
-        raw = sys.stdin.read()
-        payload = json.loads(raw) if raw.strip() else {}
+        raw = sys.stdin.buffer.read().decode("utf-8-sig", errors="replace").strip()
+        # The first JSON value is the payload; anything after it is ignored.
+        payload = json.JSONDecoder().raw_decode(raw)[0] if raw else {}
         if not isinstance(payload, dict):
             payload = {}
-        output = stop(payload) if event == "stop" else session_start(payload)
+        if event == "stop":
+            output = stop(payload)
+        elif event in ("session-start", "sessionstart"):
+            output = session_start(payload)
+        else:
+            output = None
+        if output is not None:
+            # Bytes, not text: the output must not depend on the locale, and a file
+            # name that is not valid UTF-8 must not make the hook fail.
+            data = json.dumps(output, ensure_ascii=False).encode("utf-8", "replace")
+            sys.stdout.buffer.write(data + b"\n")
+            sys.stdout.buffer.flush()
     except Exception as exc:  # noqa: BLE001 - never trap the session
-        print(f"harness hook ({event}): {type(exc).__name__}: {exc}", file=sys.stderr)
+        try:
+            message = f"harness hook ({event}): {type(exc).__name__}: {exc}\n"
+            sys.stderr.buffer.write(message.encode("utf-8", "replace"))
+        except Exception:  # noqa: BLE001
+            pass
         return 1
-    if output is not None:
-        print(json.dumps(output, ensure_ascii=False))
     return 0
 
 

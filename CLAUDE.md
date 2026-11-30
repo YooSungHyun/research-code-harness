@@ -181,6 +181,9 @@ something would change how a different future project should be run.
   to-do app with four features was once expanded into thirteen success
   criteria (atomic writes, concurrency, XSS, lint). Reading more into a
   request than it says is as much a failure as missing something.
+- 2026-11-27: A check proves something only if a wrong implementation would
+  fail it. Choose test and demo data that would expose the likely wrong
+  version (act on the later of two equal items), without adding checks.
 
 ## Changing the harness itself
 
