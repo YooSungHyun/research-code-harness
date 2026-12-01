@@ -201,6 +201,23 @@ class CarriesARunToDone(RunnerCase):
         self.assertRegex(result.stdout, r"main +1 +1 +42\.00 +68%")
         self.assertRegex(result.stdout, r"reviewer +1 +1 +20\.00 +32%")
 
+    def test_the_session_keeps_its_cache_for_an_hour_whatever_pays_for_it(self):
+        # On an API key the prompt cache lasts five minutes by default, and a session
+        # waits longer than that for its agents: measured on three real runs, the
+        # conversation would have been written again 4 to 11 times.
+        body = """
+            echo "${CLAUDE_CODE_PROMPT_CACHE_TTL:-unset}" > "$here/ttl-$n"
+            status demo-app done
+        """
+        result = self.run_runner("build it", fake=self.stand_in(body))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual((self.root / "ttl-1").read_text().strip(), "1h")
+        (self.root / "count").unlink()
+        shutil.rmtree(self.projects / "demo-app")
+        result = self.run_runner("build it", fake=self.stand_in(body), env={"CLAUDE_CODE_PROMPT_CACHE_TTL": "5m"})
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual((self.root / "ttl-1").read_text().strip(), "5m", "the owner's own setting was overridden")
+
     def test_sessions_get_a_clean_identity_and_unlimited_background_wait(self):
         fake = self.stand_in("status demo-app done")
         self.assertEqual(self.run_runner("x", fake=fake).returncode, 0)

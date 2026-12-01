@@ -339,6 +339,11 @@ class Run:
         self.env = {k: v for k, v in os.environ.items() if k not in INHERITED}
         # Headless sessions otherwise stop background agents ten minutes after their last turn.
         self.env["CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS"] = "0"
+        # A session waits for its agents and experiments for more than five minutes at a
+        # time. With a five-minute prompt cache (the default on an API key; a subscription
+        # has an hour) the whole conversation is then written to the cache again: in three
+        # measured runs that would have made the session's cache writes 2 to 5 times dearer.
+        self.env.setdefault("CLAUDE_CODE_PROMPT_CACHE_TTL", "1h")
 
     def adopt(self, project: Path) -> None:
         """This is the project being worked on: say so, and keep other runners off it."""
