@@ -100,9 +100,12 @@ In their checkout run only `git --no-optional-locks -C <path>` with `status`,
 `log`, `show` or `ls-files`; do everything else in the copy. Python goes
 through uv from the project folder; no bare `pip install`, no global
 installs, no `sudo`. Never push, publish, or send project content to an
-outside service. Plugins and MCP servers are installed only through the
-harness's tooling review, recorded in `.harness/TOOLING.md`, and removed as
-soon as the work that needed them is done. Whatever you start (a server, a
+outside service. Never put a credential, or the process environment that may
+hold one (`env`, `os.environ`), into a file, a log or a message: a run can
+be given an API key through its environment. Plugins and MCP servers are
+installed only through the harness's tooling review, recorded in
+`.harness/TOOLING.md`, and removed as soon as the work that needed them is
+done. Whatever you start (a server, a
 browser, a background job) you stop, by its process id, before you finish or
 return. Write paths out in commands: a `cd` into a variable or glob followed
 by a relative read, and an `rm` of a path held in a variable, are refused by

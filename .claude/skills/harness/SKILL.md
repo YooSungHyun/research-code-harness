@@ -90,7 +90,12 @@ lossier:
 | `track-worker` | only when the project has more than one track: one per extra track, working it in its own worktree while you work the recommended one | two finished alternatives in the time of one |
 
 Start agents that do not depend on each other in a single message, so they
-run at the same time, and use the wait for work only you can do. Give each
+run at the same time, and use the wait for work only you can do. When there
+is nothing left to do but wait (for agents, for a background job), end your
+turn: you are called again the moment one of them finishes. Do not set a
+timer for it (`ScheduleWakeup`, a cron, a `sleep` loop): a wakeup that fires
+is a call paid for nothing, and one still pending keeps the session alive
+after the run is done. Give each
 agent the request verbatim, the project folder, exactly what to do and the
 file to write. It loads the harness `CLAUDE.md` and the project's
 `CLAUDE.md` on its own. Do not tell it what you expect it to find, and do not

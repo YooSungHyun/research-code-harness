@@ -45,7 +45,9 @@ like a right one.
   ignored `data/`, and caches are pointed inside the project
   (`HF_HOME=data/cache`, for example), so nothing lands outside the folder
   and nothing large lands in git. Each result file carries what produced it:
-  the commit, the configuration, package versions, hardware.
+  the commit, the configuration, package versions, hardware. Name the
+  settings you record; never dump the process environment into a result,
+  because it can hold a credential and results are committed.
 - Time a tiny configuration first and size the real run to this machine.
 - A verdict belongs to the run that produced it. Before you write an outcome
   down, look up every run that holds the same comparison and state them

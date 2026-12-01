@@ -27,7 +27,9 @@
       "Bash(sudo *)",
       "Read(~/.ssh/**)",
       "Read(~/.aws/**)",
-      "Read(~/.claude/.credentials.json)"
+      "Read(~/.claude/.credentials.json)",
+      "Read(./.env)",
+      "Read(./.env.*)"
     ]
   },
   "hooks": {

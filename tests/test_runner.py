@@ -149,7 +149,7 @@ class CarriesARunToDone(RunnerCase):
         for number in (2, 3, 4):  # a cost that is not a sensible number, or none: nothing is claimed
             self.assertRegex(out, rf"session {number} ended after \d+s \(exit 0\)")
         self.assertRegex(out, r"session 5 ended after \d+s \(exit 0, \$2\.25\)")
-        self.assertIn("cost reported by 2 session(s) of this runner: $3.75", out)
+        self.assertIn("cost reported by 2 of 5 session(s) of this runner: $3.75 (a session that was cut off", out)
 
     def test_sessions_run_at_high_effort_unless_told_otherwise(self):
         # Two runs at the owner's own `xhigh` setting cost $95 and $222, a fifth
@@ -217,6 +217,58 @@ class CarriesARunToDone(RunnerCase):
         result = self.run_runner("build it", fake=self.stand_in(body), env={"CLAUDE_CODE_PROMPT_CACHE_TTL": "5m"})
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual((self.root / "ttl-1").read_text().strip(), "5m", "the owner's own setting was overridden")
+
+    def test_an_api_key_in_dot_env_reaches_the_sessions_and_never_a_log(self):
+        body = """
+            echo "${ANTHROPIC_API_KEY:-unset}|${HARNESS_EFFORT:-unset}|${OTHER:-unset}" > "$here/seen-$n"
+            printf '%s\\n' "$@" > "$here/args-$n"
+            status demo-app done
+        """
+        env_file = self.root / ".env"
+        env_file.write_text("# the key\nexport ANTHROPIC_API_KEY='sk-test-1234'\n\nHARNESS_EFFORT=medium # for this machine\n"
+                            'OTHER="two words"\n')
+        env_file.chmod(0o600)
+        result = self.run_runner("build it", fake=self.stand_in(body))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual((self.root / "seen-1").read_text().strip(), "sk-test-1234|medium|two words")
+        args = (self.root / "args-1").read_text().split("\n")
+        self.assertEqual(args[args.index("--effort") + 1], "medium")     # the runner's own settings come from it too
+        self.assertIn("ANTHROPIC_API_KEY, HARNESS_EFFORT, OTHER", result.stdout)
+        self.assertIn("billed to that API key", result.stdout)
+        logs = "".join(p.read_text() for p in (self.projects / ".runs").iterdir() if p.is_file())
+        self.assertNotIn("sk-test-1234", result.stdout + result.stderr + logs)
+        # what is really in the environment wins over the file
+        (self.root / "count").unlink()
+        shutil.rmtree(self.projects / "demo-app")
+        result = self.run_runner("build it", fake=self.stand_in(body), env={"ANTHROPIC_API_KEY": "sk-from-env"})
+        self.assertEqual((self.root / "seen-1").read_text().strip(), "sk-from-env|medium|two words")
+        self.assertIn("already in the environment, which wins: ANTHROPIC_API_KEY", result.stdout)
+
+    def test_a_key_file_that_others_can_read_is_refused(self):
+        # A shared machine, a group-writable folder and umask 002: a .env written
+        # the ordinary way is readable by everyone in the group.
+        env_file = self.root / ".env"
+        env_file.write_text("ANTHROPIC_API_KEY=sk-test-1234\n")
+        fake = self.stand_in("status demo-app done")
+        for mode in (0o644, 0o660, 0o604):
+            env_file.chmod(mode)
+            result = self.run_runner("build it", fake=fake)
+            self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+            self.assertIn("chmod 600", result.stderr)
+            self.assertIn("ANTHROPIC_API_KEY", result.stderr)
+            self.assertNotIn("sk-test-1234", result.stdout + result.stderr)
+            self.assertFalse((self.root / "count").exists(), "a session was started")
+        # a file without a credential is nobody's secret
+        env_file.write_text("HARNESS_EFFORT=low\n")
+        env_file.chmod(0o644)
+        self.assertEqual(self.run_runner("build it", fake=fake).returncode, 0)
+        # a line that is not NAME=value is named by its number, not shown
+        (self.root / "count").unlink()
+        env_file.write_text("HARNESS_EFFORT=low\nsk-test-1234\n")
+        result = self.run_runner("build it", fake=fake)
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("line 2 is not of the form NAME=value", result.stderr)
+        self.assertNotIn("sk-test-1234", result.stdout + result.stderr)
 
     def test_sessions_get_a_clean_identity_and_unlimited_background_wait(self):
         fake = self.stand_in("status demo-app done")
@@ -339,6 +391,34 @@ class ReadsTheStatus(RunnerCase):
         self.assertLess(time.monotonic() - started, 30)
         self.assertIn("has not exited", result.stdout)
         self.assertTrue(self.gone(int((self.root / "pid").read_text())))
+
+    def test_a_finished_session_that_only_waits_is_ended_soon_and_a_working_one_is_left_alone(self):
+        # A real session set a wakeup for itself while it waited for a review; the
+        # project was done and the session sat there for the whole ten minutes.
+        self.project()
+        waiting = self.stand_in("""
+            status demo-app done; echo $$ > "$here/pid"; sleep 300
+        """)
+        started = time.monotonic()
+        result = self.run_runner("--resume", "demo-app", fake=waiting, env={"HARNESS_DONE_IDLE": "2"})
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertLess(time.monotonic() - started, 30)
+        self.assertIn("is done and its session has written nothing", result.stdout)
+        self.assertNotIn("has not exited", result.stdout)
+        self.assertTrue(self.gone(int((self.root / "pid").read_text())))
+        # done, but still at work (the hook holds a finished project that has tooling
+        # to remove, for example): it writes to its log, and is not cut off
+        (self.root / "count").unlink()
+        (self.projects / "demo-app" / ".harness" / "STATUS.md").write_text("status: running\nsession: old\n")
+        working = self.stand_in("""
+            status demo-app done
+            for i in 1 2 3 4 5 6 7 8 9 10 11 12; do echo "{\\"type\\":\\"system\\",\\"n\\":$i}"; sleep 0.5; done
+            touch "$here/finished-by-itself"
+        """)
+        result = self.run_runner("--resume", "demo-app", fake=working, env={"HARNESS_DONE_IDLE": "3"})
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertTrue((self.root / "finished-by-itself").exists(), result.stdout)
+        self.assertNotIn("ended here", result.stdout)
 
     def test_a_session_over_the_time_limit_is_ended_and_the_run_goes_on(self):
         self.project()

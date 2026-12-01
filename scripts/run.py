@@ -24,6 +24,8 @@ Environment (whole numbers of seconds unless said otherwise):
                            limit unsafe)
   HARNESS_CLAUDE           the claude executable: a path or a name on PATH
                            (default: claude)
+  ANTHROPIC_API_KEY        when set, the sessions are billed to this API key
+                           instead of your Claude subscription
   HARNESS_EFFORT           reasoning effort of the sessions and of the agents
                            they start: low, medium, high, xhigh or max
                            (default: high). `inherit` passes nothing, so your
@@ -38,6 +40,12 @@ Exit codes:
   5  the session limit was reached
   129, 130, 143  interrupted (HUP, Ctrl+C, TERM); the running session is ended too
 
+A file `.env` in the harness root is read first: `NAME=value` lines, which
+count as if they were in the environment (a variable that really is in the
+environment wins). It is the place for an API key. If it holds a credential
+it must be readable by you alone (`chmod 600 .env`); the runner refuses a
+key file that other users of the machine can read.
+
 Logs are in projects/.runs/: one .jsonl per session, one runner-*.log per run.
 Each session's cost is printed when it ends, and at the end what the run spent
 it on (scripts/cost.py prints the same for any session).
@@ -49,6 +57,7 @@ import fcntl
 import importlib.util
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -64,6 +73,8 @@ LOGS = PROJECTS / ".runs"
 HOOK = ROOT / ".claude" / "hooks" / "harness_hook.py"
 COST = Path(__file__).resolve().with_name("cost.py")
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
+ENV_FILE = ROOT / ".env"
+SECRET_NAME = re.compile(r"KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL", re.I)
 # A session started from inside another Claude Code session must not inherit
 # that session's identity.
 INHERITED = ("CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_ENTRYPOINT",
@@ -163,6 +174,42 @@ def env_int(name: str, default: int, low: int = 0, high: int = 10_000_000) -> in
         print(f"{name} must be a whole number from {low} to {high}, not {raw!r}", file=sys.stderr)
         sys.exit(2)
     return int(raw)
+
+
+def read_env_file(path: Path) -> tuple[dict[str, str], str | None]:
+    """The `NAME=value` lines of a .env file, and what is wrong with it, if
+    anything. Values are never printed: a message names the line or the
+    variable only."""
+    try:
+        if not path.is_file():
+            return {}, None
+        info = path.stat()
+        text = path.read_text(encoding="utf-8-sig")
+    except (OSError, UnicodeDecodeError) as exc:
+        return {}, f"{path} cannot be read ({type(exc).__name__})"
+    found: dict[str, str] = {}
+    for number, raw in enumerate(text.splitlines(), 1):
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("export "):
+            line = line[len("export "):].lstrip()
+        name, sep, value = line.partition("=")
+        name, value = name.strip(), value.strip()
+        if not sep or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name):
+            return {}, f"{path} line {number} is not of the form NAME=value"
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in "'\"":
+            value = value[1:-1]
+        else:
+            value = re.split(r"\s+#", value, maxsplit=1)[0]  # an unquoted value ends at ` # comment`
+        found[name] = value
+    secrets = sorted(name for name in found if SECRET_NAME.search(name))
+    if secrets and info.st_mode & 0o077:
+        return {}, (f"{path} holds a credential ({', '.join(secrets)}) and can be read by other users "
+                    f"of this machine (mode {info.st_mode & 0o777:o}). Make it yours alone: chmod 600 {path}")
+    if secrets and info.st_uid != os.getuid():
+        return {}, f"{path} holds a credential ({', '.join(secrets)}) but belongs to another user"
+    return found, None
 
 
 def safe(name: str) -> str:
@@ -309,7 +356,7 @@ class Run:
         self.locks: dict[str, int] = {}
         self.sessions_before: dict[str, str] = {}
         self.done_since: float | None = None
-        self.cost, self.costed = 0.0, 0  # dollars the sessions reported, and how many did
+        self.cost, self.costed, self.ran = 0.0, 0, 0  # dollars reported, by how many of the sessions run
         named = os.environ.get("HARNESS_CLAUDE") or "claude"
         found = shutil.which(named)  # looked up from where the runner was started
         if not found:
@@ -334,6 +381,7 @@ class Run:
         self.quick = env_int("HARNESS_QUICK_SECONDS", 120)  # shorter than this: a failed start
         self.poll = env_int("HARNESS_POLL_SECONDS", 30, low=1)
         self.done_grace = env_int("HARNESS_DONE_GRACE", 600)
+        self.done_idle = env_int("HARNESS_DONE_IDLE", 120)   # done, and silent this long: only waiting
         self.pause = env_int("HARNESS_PAUSE", 5)
         _kill_grace = env_int("HARNESS_KILL_GRACE", 10)
         self.env = {k: v for k, v in os.environ.items() if k not in INHERITED}
@@ -399,6 +447,7 @@ class Run:
                     say(f"(could not check on the session: {type(exc).__name__}: {exc})")
         elapsed = time.monotonic() - started
         cost = cost_of(log)
+        self.ran += 1
         if cost is not None:
             self.cost, self.costed = self.cost + cost, self.costed + 1
         ident = session_id_of(log)
@@ -417,8 +466,21 @@ class Run:
                 self.adopt(found)
         if self.project and status_of(self.project) == "done":
             self.done_since = self.done_since or now
-            if now - self.done_since >= self.done_grace:
-                say(f"projects/{self.project.name} has been done for {int(now - self.done_since)}s "
+            done_for = now - self.done_since
+            try:
+                quiet = time.time() - log.stat().st_mtime
+            except OSError:
+                quiet = 0.0
+            if done_for >= self.done_idle and quiet >= self.done_idle:
+                # A working session writes to its log all the time. One that is done and
+                # silent is waiting for something that will not matter any more: a wakeup
+                # it scheduled for itself, or a process it left behind.
+                say(f"projects/{self.project.name} is done and its session has written nothing "
+                    f"for {int(quiet)}s: it is only waiting (a timer it set, or a process it "
+                    "left running), so it is ended here")
+                end_session()
+            elif done_for >= self.done_grace:
+                say(f"projects/{self.project.name} has been done for {int(done_for)}s "
                     "but its session has not exited; ending the session")
                 end_session()
         else:
@@ -456,7 +518,8 @@ class Run:
         where = f"Report: {report}" if report.is_file() else "No REPORT.md was written."
         say(f"done: projects/{self.project.name} ({counts}). {where}")
         if self.costed:
-            say(f"cost reported by {self.costed} session(s) of this runner: ${self.cost:.2f}")
+            rest = "" if self.costed == self.ran else " (a session that was cut off reports none; the lines below count all of them)"
+            say(f"cost reported by {self.costed} of {self.ran} session(s) of this runner: ${self.cost:.2f}{rest}")
         for line in self.where_it_went():
             say(line)
         if state["open"]:
@@ -554,6 +617,13 @@ def parse(argv: list[str]) -> tuple[str | None, Path | None]:
 def main() -> int:
     global hook, _runlog
     request, project = parse(sys.argv[1:])
+    from_file, problem = read_env_file(ENV_FILE)
+    if problem:
+        print(problem, file=sys.stderr)
+        return 2
+    taken = [name for name in from_file if name not in os.environ]
+    for name in taken:
+        os.environ[name] = from_file[name]
     run = Run(request, project)
     try:
         LOGS.mkdir(parents=True, exist_ok=True)
@@ -569,6 +639,12 @@ def main() -> int:
         print(f"cannot load the harness's own parser {HOOK}: {type(exc).__name__}: {exc}",
               file=sys.stderr)
         return 2
+    if from_file:  # names only: a value never goes into a log
+        skipped = [name for name in from_file if name not in taken]
+        say(f"from {ENV_FILE}: {', '.join(taken) or 'nothing new'}"
+            + (f" (already in the environment, which wins: {', '.join(skipped)})" if skipped else ""))
+    if os.environ.get("ANTHROPIC_API_KEY"):
+        say("ANTHROPIC_API_KEY is set: the sessions are billed to that API key, not to the subscription")
     for sig in SIGNALS:
         signal.signal(sig, on_signal)
     try:

@@ -267,6 +267,25 @@ class PilotRegressions(unittest.TestCase):
         self.assertIn("Write paths out in commands", self.text("CLAUDE.md"))
 
 
+class AKeyInTheEnvironment(unittest.TestCase):
+    """A run can be billed to an API key, which the sessions then carry in
+    their environment; an experiment that records "the environment" would
+    commit it."""
+
+    def test_no_session_may_read_the_key_file(self):
+        settings = json.loads((ROOT / ".claude" / "settings.json").read_text())
+        for rule in ("Read(./.env)", "Read(./.env.*)"):
+            self.assertIn(rule, settings["permissions"]["deny"])
+        ignored = (ROOT / ".gitignore").read_text().splitlines()
+        self.assertIn(".env", ignored)
+
+    def test_the_environment_is_never_written_down(self):
+        self.assertIn("Never put a credential, or the process environment",
+                      (ROOT / "CLAUDE.md").read_text())
+        self.assertIn("never dump the process environment into a result",
+                      (PHASES / "build.md").read_text())
+
+
 class WhatARunCosts(unittest.TestCase):
     """Two small requests cost $95 and $222. Measured from their transcripts:
     three fifths was spent by agents, a fifth was thinking, 500 screenshots
@@ -331,6 +350,13 @@ class WhatARunCosts(unittest.TestCase):
         self.assertIn("judge by eye", browser)
         self.assertIn("Open each screenshot with the Read tool and look at it", browser)
         self.assertIn("Look at every screenshot you took", self.text(".claude/agents/reviewer.md"))
+
+    def test_waiting_is_done_by_ending_the_turn_not_by_a_timer(self):
+        # A session scheduled wakeups while it waited for reviews; the last one was
+        # still pending when the project was done, and the session did not exit.
+        skill = self.text(".claude/skills/harness/SKILL.md")
+        self.assertIn("end your\nturn: you are called again the moment one of them finishes", skill)
+        self.assertIn("`ScheduleWakeup`", skill)
 
     def test_effort_has_one_knob(self):
         # The runner sets it for the session; agents without a level of their
