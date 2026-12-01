@@ -225,6 +225,8 @@ should be run.
   question grew to 2,900 lines, and a reviewer's recomputation found the error.
 - 2026-11-30: When a review finds several small defects, look for their shared
   root before patching each: three one-line patches bred a fourth defect.
+- 2026-11-30: A sentence in an answer is a claim about every row of its table:
+  check "only", "always" and ranges against all rows, not just the base case.
 
 ## Changing the harness itself
 

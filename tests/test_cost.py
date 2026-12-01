@@ -100,6 +100,18 @@ class CostCase(unittest.TestCase):
         self.assertRegex(out, r"main +1 +1 +1,234 +0 +10 +5,678 ")
         self.assertNotIn("$", out)
 
+    def test_one_small_agent_on_another_model_does_not_take_the_dollars_away(self):
+        # A real run: two page-fetching agents on a cheaper model, and the whole
+        # breakdown fell back to bare token counts.
+        self.session("s1", [call("m1", output=1_000_000)],
+                     agents={"agent-w": ("web-fetch", [call("w1", model="claude-haiku-5-5", output=4000, read=7000, write5=38000)])})
+        out = self.run_cost("s1").stdout
+        self.assertIn("$40.00 in 1 session(s): written $40.00", out)
+        self.assertRegex(out, r"main +1 +1 +40\.00 +100%")
+        self.assertRegex(out, r"web-fetch\* +1 +1 +0\.00 +0%")
+        self.assertIn("* not in the dollars above, no price known here for claude-haiku-5-5: 4,000 tokens "
+                      "written, 38,000 put into the cache, 7,000 read back", out)
+
     def test_nothing_found_is_said_and_is_an_error(self):
         result = self.run_cost("nope")
         self.assertEqual(result.returncode, 1)

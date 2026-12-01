@@ -145,41 +145,48 @@ def report(sessions: list[str]) -> list[str]:
     lines = [f"no transcript found for session {name} under {config_dir() / 'projects'}" for name in missing]
     if not kinds:
         return lines
-    unknown = sorted({model for row in kinds.values() for model in row["tokens"] if model not in PRICES})
-    table, total = [], collections.Counter()
+    unpriced: dict[str, collections.Counter] = collections.defaultdict(collections.Counter)
+    table, total, priced = [], collections.Counter(), False
     for kind, row in kinds.items():
-        tokens, money = collections.Counter(), collections.Counter()
+        tokens, money, starred = collections.Counter(), collections.Counter(), False
         for model, counted in row["tokens"].items():
             tokens.update(counted)
             price = PRICES.get(model)
-            if price:
-                money["output"] += counted["output"] * price[1] / 1e6
-                money["thinking"] += row["thinking"][model] * price[1] / 1e6
-                money["read"] += counted["read"] * price[2] / 1e6
-                money["write"] += (counted["write5"] * price[3] + counted["write1"] * price[4]) / 1e6
-                money["all"] += dollars(counted, model)
+            if price is None:
+                starred = True
+                unpriced[model].update(counted)
+                continue
+            priced = True
+            money["output"] += counted["output"] * price[1] / 1e6
+            money["thinking"] += row["thinking"][model] * price[1] / 1e6
+            money["read"] += counted["read"] * price[2] / 1e6
+            money["write"] += (counted["write5"] * price[3] + counted["write1"] * price[4]) / 1e6
+            money["all"] += dollars(counted, model)
         total.update(money)
-        table.append((money["all"], sum(tokens.values()), kind, row, tokens, money))
+        table.append((money["all"], sum(tokens.values()), kind + ("*" if starred else ""), row, tokens, money))
     table.sort(key=lambda entry: (-entry[0], -entry[1], entry[2]))
-    if unknown:
-        lines.append("no price known here for " + ", ".join(unknown) + ": tokens only for those calls")
-        lines.append(f"  {'kind':<16} {'agents':>6} {'calls':>6} {'output':>11} {'thinking':>11} "
+    if not priced:
+        lines.append("no price known here for " + ", ".join(sorted(unpriced)) + ": tokens, not dollars")
+        lines.append(f"  {'kind':<17} {'agents':>6} {'calls':>6} {'output':>11} {'thinking':>11} "
                      f"{'cache write':>12} {'cache read':>13} {'largest context':>16}")
         for _, _, kind, row, tokens, _ in table:
-            lines.append(f"  {kind:<16} {row['actors']:>6} {row['calls']:>6} {tokens['output']:>11,} "
+            lines.append(f"  {kind.rstrip('*'):<17} {row['actors']:>6} {row['calls']:>6} {tokens['output']:>11,} "
                          f"{sum(row['thinking'].values()):>11,} {tokens['write5'] + tokens['write1']:>12,} "
                          f"{tokens['read']:>13,} {row['largest']:>16,}")
     else:
         lines.append(f"${total['all']:.2f} in {len(sessions) - len(missing)} session(s): written ${total['output']:.2f} "
                      f"(of it thinking ${total['thinking']:.2f}), context written to the cache ${total['write']:.2f}, "
                      f"context read back ${total['read']:.2f}")
-        lines.append(f"  {'kind':<16} {'agents':>6} {'calls':>6} {'$ total':>8} {'share':>6} {'written':>8} "
+        lines.append(f"  {'kind':<17} {'agents':>6} {'calls':>6} {'$ total':>8} {'share':>6} {'written':>8} "
                      f"{'thinking':>9} {'cache write':>12} {'cache read':>11} {'largest context':>16}")
         for money_all, _, kind, row, _, money in table:
             share = 100 * money_all / total["all"] if total["all"] else 0
-            lines.append(f"  {kind:<16} {row['actors']:>6} {row['calls']:>6} {money_all:>8.2f} {share:>5.0f}% "
+            lines.append(f"  {kind:<17} {row['actors']:>6} {row['calls']:>6} {money_all:>8.2f} {share:>5.0f}% "
                          f"{money['output']:>8.2f} {money['thinking']:>9.2f} {money['write']:>12.2f} "
                          f"{money['read']:>11.2f} {row['largest']:>16,}")
+        for model, counted in sorted(unpriced.items()):
+            lines.append(f"  * not in the dollars above, no price known here for {model}: {counted['output']:,} tokens "
+                         f"written, {counted['write5'] + counted['write1']:,} put into the cache, {counted['read']:,} read back")
     made = sum(row["calls"] for row in kinds.values())
     single = sum(row["single"] for row in kinds.values())
     lines.append(f"  calls that carried exactly one tool call: {single} of {made}")
