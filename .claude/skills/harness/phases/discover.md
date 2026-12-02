@@ -18,7 +18,8 @@ Look at the problem from each side it needs. Take the angles from
 - what has been published: methods, the strongest results, baselines,
   datasets, how the field evaluates this (research, hybrid);
 - how a library or tool behaves in the version that would be used;
-- what this machine can and cannot run (`CLAUDE.local.md`).
+- what this machine can and cannot run: try it (`command -v`, a version, a
+  one-line run) and note the answer in the project's context file.
 
 Match the depth to the request. A small, well-understood task needs a few
 facts checked, which takes minutes; a research question needs real reading.

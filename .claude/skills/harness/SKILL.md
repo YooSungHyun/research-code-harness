@@ -130,7 +130,7 @@ an agent's does not, so when in doubt use absolute paths and `git -C`.
 | `plan` | the design and a checklist of items, each tied to cases and to a real check; the plan is checked against the request | `.harness/PLAN.md` |
 | `build` | work through the checklist one item at a time: do, run the check, tick, commit | commits, ticks in `PLAN.md`, `.harness/ISSUES.md` |
 | `verify` | the verification items at the end of the checklist: every case for real, independent review and demo, the result against the request | `.harness/VERIFICATION.md`, `.harness/evidence/` |
-| `report` | report; installed tooling removed; lessons kept | `.harness/REPORT.md` |
+| `report` | report; installed tooling removed; the context file left for the next reader | `.harness/REPORT.md` |
 
 ## The checklist is the plan
 
@@ -210,8 +210,10 @@ end.
 `projects/<name>/CLAUDE.md` is loaded automatically by anyone working in that
 folder, you after a compaction and every agent you start. Keep in it what
 must not be lost: the request, how it is understood (it imports `INTENT.md`),
-the commands that work, the conventions, what must not change. Things learned
-that apply beyond this project go into the harness's own `CLAUDE.md` (lessons)
-or `CLAUDE.local.md` (facts about this machine) at the end.
+the commands that work, the conventions, what must not change, and what you
+found out about this machine that the work depends on. It is the only memory
+there is: nothing is written outside the project folder, and nothing comes in
+from another project. More work on the same subject is done in the same
+project (`understand.md`, step 2), so that it finds all of this.
 
 Now read `${CLAUDE_SKILL_DIR}/phases/understand.md` and begin.

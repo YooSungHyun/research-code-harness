@@ -128,7 +128,8 @@ check that fails because the work is wrong.
   and for research the tracing of every claim to a result or an opened source.
   In a long plan, or where a mistake would be expensive to discover late, put
   an extra review item (`V..`) after the risky group of items as well.
-- **Sized to this machine** (`CLAUDE.local.md`).
+- **Sized to this machine**: its cores, memory, disk and GPU as you measured
+  them for this project.
 
 ### Research and experiments
 

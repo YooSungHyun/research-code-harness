@@ -24,8 +24,7 @@ concrete use in this project.
 - `claude mcp list` - configured MCP servers
 - the skills and agents of this session, and the harness's own
   (`.claude/skills/`, `.claude/agents/`), including browser checking
-- command-line tools on the machine (`command -v ...`); `CLAUDE.local.md`
-  lists what is known
+- command-line tools on the machine (`command -v ...`)
 
 A need that is already covered needs nothing new.
 

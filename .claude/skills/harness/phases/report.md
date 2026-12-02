@@ -74,6 +74,10 @@ watching:
   only they can supply (a credential, data, a device) with exactly what would
   then be possible, and tooling the review found useful but did not install
   because its source was not a trusted one. If nothing, say so.
+- **For the harness** (only if there is something): what this run shows the
+  harness itself should do differently in a future, different project, in
+  two lines or less with the place it showed. Most runs have nothing here.
+  You do not change the harness: its owner reads this and decides.
 
 Everything in the report must be true of the final state and traceable to the
 evidence.
@@ -118,22 +122,12 @@ What the report or a record names as evidence is in `.harness/`, not there.
   request and the import of `INTENT.md`. With tracks, each branch has its own
   copy and they differ in how the thing is run: do this on each track's
   branch (`git switch -q <branch>-T2`, edit, commit, `git switch -q <branch>`).
-- **The harness's `CLAUDE.md`**, section "Lessons": add an entry only for
-  something that would change how a future, different project should be run
-  (how this user wants requests read, a kind of mistake to avoid). Most
-  projects add nothing, and none adds more than one. An entry is at most two
-  lines of 80 characters: the rule, and no more of what happened here than
-  makes it clear.
-  Every session reads that file, so the story of this project belongs in the
-  report, and a fact about a tool or this machine in `CLAUDE.local.md`.
-- **The harness's `CLAUDE.local.md`**: add or correct facts about this machine
-  that came up (something missing, a port in use, a tool that behaves
-  unexpectedly). A fact never points into a project's folder, this one
-  included: whoever reads a file there gets that project's context file and
-  conclusions attached (it happened: a tool kept in an earlier project
-  brought that run's decisions into a later run of a similar request). Copy
-  a tool that later projects will want to `projects/.machine/` with `cp`
-  and name that path.
+- **Nothing outside the project folder.** What was learned about this
+  machine, a tool or a trap stays in the context file above, where more work
+  on this project will find it. The harness's own files are not written to:
+  a list of machine facts and lessons that runs kept adding to carried one
+  run's conclusions into the next, and its versions went stale. What the
+  harness should learn from this run is the report's "For the harness".
 
 ## 4. Close
 

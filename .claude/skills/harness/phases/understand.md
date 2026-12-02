@@ -8,10 +8,14 @@ Paths are relative to the harness root unless they start with `.harness/`
 
 ## 1. This machine
 
-Read `CLAUDE.local.md` in the harness root: facts about this machine that every
-project needs (hardware, what is installed, known traps). If it does not
-exist, this is a new machine. Create it from what these report, as a short
-list of facts:
+Nothing about the machine is kept from one project to the next: what was
+true for another request, or last month, is not known to be true now, and a
+list of earlier findings steers a new request towards earlier answers. Ask
+the machine what this request depends on (a GPU, a display, a tool, a
+version), now and again whenever the work comes to depend on something
+else. What matters goes into the Notes of the project's context file once
+that exists (step 4), which is where everyone working on this project, now
+or in a later round, will find it:
 
 ```bash
 uname -srm; nproc; free -g | sed -n 2p; df -h . | tail -1

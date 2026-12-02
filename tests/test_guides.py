@@ -205,14 +205,13 @@ class PilotRegressions(unittest.TestCase):
     def text(self, *parts: str) -> str:
         return (ROOT.joinpath(*parts)).read_text()
 
-    def test_a_lesson_is_two_lines_and_the_guide_says_so(self):
+    def test_the_lessons_stay_short_and_no_run_adds_to_them(self):
         # A finished project added two lessons of five and four lines to the
-        # file every session reads.
-        self.assertIn("An entry is at most two\n  lines of 80 characters",
-                      self.text(".claude/skills/harness/phases/report.md"))
+        # file every session reads; a later one, two lines of 115 characters.
+        # Each had to be reworked by hand, so runs no longer write there.
         text = self.text("CLAUDE.md")
         section = text[text.index("## Lessons"):text.index("## Changing the harness itself")]
-        self.assertIn("at most one per project and two\nlines each (of 80 characters)", section)
+        self.assertIn("A run does not add to them", section)
         entries = re.split(r"(?m)^(?=- )", section)[1:]
         self.assertTrue(entries)
         for entry in entries:
@@ -220,8 +219,10 @@ class PilotRegressions(unittest.TestCase):
             self.assertRegex(lines[0], r"^- \d{4}-\d{2}-\d{2}: \S")
             self.assertLessEqual(len(lines), 2, entry)
             self.assertTrue(all(len(line) <= 80 for line in lines), entry)
-        self.assertIn("none adds more than one",
-                      self.text(".claude/skills/harness/phases/report.md"))
+        report = self.text(".claude/skills/harness/phases/report.md")
+        self.assertIn("- **For the harness** (only if there is something)", report)
+        self.assertIn("You do not change the harness: its owner reads this and decides", report)
+        self.assertNotIn('section "Lessons"', report)
 
     def test_git_in_the_users_checkout_is_named_as_writing(self):
         # `git status` there rewrote the user's .git/index; an agent did it too,
@@ -246,7 +247,7 @@ class PilotRegressions(unittest.TestCase):
 
     def test_what_a_run_starts_it_stops(self):
         # A checking agent left its server running after it returned.
-        self.assertIn("you stop, by its process id, before you finish or\nreturn", self.text("CLAUDE.md"))
+        self.assertIn("you stop, by\nits process id, before you finish or return", self.text("CLAUDE.md"))
         report = self.text(".claude/skills/harness/phases/report.md")
         self.assertIn("## 2. Confirm nothing is left installed or running", report)
         self.assertIn("never by name or port", report)
@@ -273,38 +274,44 @@ class AFeatureRunWithTwoTracks(unittest.TestCase):
     def text(self, *parts: str) -> str:
         return (ROOT.joinpath(*parts)).read_text()
 
-    def test_another_projects_folder_is_not_read_and_machine_facts_do_not_point_into_one(self):
-        # The machine facts named a tool inside an earlier project. Reading it
-        # attached that project's context file, and with it the decisions of
-        # the earlier run, to a run of a similar request.
+    def test_nothing_is_carried_from_one_project_to_the_next(self):
+        # The harness kept a file of machine facts that every run read and
+        # added to. It named a tool inside an earlier project; reading that
+        # attached the earlier run's decisions to a run of a similar request.
+        # Most of its entries were one run's findings and versions gone stale.
+        # The owner had it removed: a project asks the machine, keeps what it
+        # learns in its own folder, and more work on a subject goes there too.
         rules = self.text("CLAUDE.md")
-        self.assertIn("Another project's folder is not read either", rules)
-        self.assertIn("a tool such a fact names goes to `projects/.machine/`", rules)
-        self.assertIn("It never points\n  into a project's folder", rules)
-        report = self.text(".claude/skills/harness/phases/report.md")
-        self.assertIn("A fact never points into a project's folder, this one\n  included", report)
-        self.assertIn("`projects/.machine/` with `cp`", report)
-        local = ROOT / "CLAUDE.local.md"  # not committed: there only on a machine that has run
-        if local.is_file():
-            named = set(re.findall(r"projects/([A-Za-z0-9._<>-]+)/", local.read_text()))
-            self.assertLessEqual(named, {"<name>", ".machine"}, "the machine facts point into a project")
+        self.assertIn("Nothing is carried\nfrom one project to the next", rules)
+        self.assertIn("Another\nproject's folder is not read either", rules)
+        self.assertIn("More work on the\nsame subject goes into the same project", rules)
+        self.assertIn("The one exception is a throwaway copy", rules)
+        self.assertIn("A run does\n  not write to it", rules)
+        understand = self.text(".claude/skills/harness/phases/understand.md")
+        self.assertIn("Nothing about the machine is kept from one project to the next", understand)
+        self.assertIn("- **More work on an earlier project**", understand)
+        self.assertIn("**Nothing outside the project folder.**",
+                      self.text(".claude/skills/harness/phases/report.md"))
+        self.assertIn("nothing is written outside the project folder",
+                      self.text(".claude/skills/harness/SKILL.md"))
+        for path in GUIDES:
+            text = path.read_text()
+            where = str(path.relative_to(ROOT))
+            self.assertNotIn(".machine", text, where)
+            self.assertNotIn("facts about this machine", text, where)
+            # the only CLAUDE.local.md left is a project's own context file
+            for line in text.splitlines():
+                if "CLAUDE.local.md" in line:
+                    self.assertNotRegex(line, r"harness(?:'s| root)[^.]*CLAUDE\.local\.md", where)
 
-    def test_the_machine_folder_is_not_taken_for_a_project(self):
-        import importlib.util
-        import tempfile
-        spec = importlib.util.spec_from_file_location("hook_for_machine", ROOT / ".claude/hooks/harness_hook.py")
-        hook = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(hook)
-        with tempfile.TemporaryDirectory() as tmp:
-            folder = Path(tmp) / ".machine"
-            folder.mkdir()
-            (folder / "tool.py").write_text("status: running\n")
-            hook.PROJECTS = Path(tmp)
-            self.assertEqual(hook.projects(), [])
+    def test_the_rules_about_a_shared_machine_are_in_the_committed_rules(self):
+        # They were in the machine facts; they hold on any machine.
+        rules = self.text("CLAUDE.md")
+        self.assertIn("never by name or port, and a\nport is taken free from the system", rules)
 
     def test_what_was_put_in_a_temporary_directory_is_removed(self):
         # A result check left its scripts and screenshots in the shared temporary folder.
-        self.assertIn("throwaway copies in a temporary directory, removed before you finish or\nreturn",
+        self.assertIn("a throwaway copy in a\ntemporary directory, removed before you finish or return",
                       self.text("CLAUDE.md"))
         self.assertIn("Remove the throwaway copies and scratch files you put in a temporary\ndirectory",
                       self.text(".claude/skills/harness/phases/report.md"))

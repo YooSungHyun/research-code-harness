@@ -90,12 +90,13 @@ generic caveats. When something fails, find out why before changing anything.
 
 **7. Stay inside the project folder.** All work happens in `projects/<name>/`.
 The harness's files, other projects, and the user's own checkout of existing
-code are never written to. Three exceptions: a lesson added to the "Lessons"
-section below at the end of a project, facts about this machine in
-`CLAUDE.local.md` (a tool such a fact names goes to `projects/.machine/`),
-and throwaway copies in a temporary directory, removed before you finish or
-return. Another project's folder is not read either: its context file, with
-that run's conclusions, attaches itself to whoever reads a file there. The
+code are never written to. The one exception is a throwaway copy in a
+temporary directory, removed before you finish or return. Nothing is carried
+from one project to the next: what a project learns stays in its own folder,
+and what it needs to know about this machine it asks the machine. Another
+project's folder is not read either: its context file, with that run's
+conclusions, attaches itself to whoever reads a file there. More work on the
+same subject goes into the same project, where all of it is shared. The
 user's checkout may be read for what their code needs and git does not hold
 (data, local configuration). Git there is not reading:
 a plain `git status`, and `git diff` in any form, rewrite its `.git/index`.
@@ -108,9 +109,10 @@ hold one (`env`, `os.environ`), into a file, a log or a message: a run can
 be given an API key through its environment. Plugins and MCP servers are
 installed only through the harness's tooling review, recorded in
 `.harness/TOOLING.md`, and removed as soon as the work that needed them is
-done. Whatever you start (a server, a
-browser, a background job) you stop, by its process id, before you finish or
-return. Write paths out in commands: a `cd` into a variable or glob followed
+done. Whatever you start (a server, a browser, a background job) you stop, by
+its process id, before you finish or return; never by name or port, and a
+port is taken free from the system: other people may be working on this
+machine. Write paths out in commands: a `cd` into a variable or glob followed
 by a relative read, and an `rm` of a path held in a variable, are refused by
 the permission checks.
 
@@ -206,11 +208,8 @@ is compacted.
 
 Instructions are kept where they apply, not all in skills and prompts:
 
-- **This file** (committed): the rules above, and lessons that hold for every
-  project.
-- **`CLAUDE.local.md`** here (not committed): facts about this machine. The
-  harness creates it on a new machine and keeps it current. It never points
-  into a project's folder: a tool worth keeping is in `projects/.machine/`.
+- **This file** (committed): the rules above, for every project. A run does
+  not write to it.
 - **`projects/<name>/CLAUDE.md`**: one project's context, written when the
   project is created and kept current during the work. For a working copy of
   the user's own repository it is `CLAUDE.local.md` instead, so nothing is
@@ -220,9 +219,9 @@ Instructions are kept where they apply, not all in skills and prompts:
 
 ## Lessons
 
-Added by the harness at the end of a project, at most one per project and two
-lines each (of 80 characters), only when something would change how a
-different future project should be run.
+Rules that real runs taught, two lines each. A run does not add to them: what
+it thinks the harness should do differently goes into its report, and the
+owner decides.
 
 - 2026-11-27: Size words in a request are requirements ("작은" stays small).
   Reading more into a request than it says fails it as much as missing a part.
