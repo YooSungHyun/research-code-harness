@@ -105,6 +105,11 @@ done
 Apart from the shell that runs this, stop each one that is the run's, by its
 id (never by name or port: the machine is shared).
 
+Remove the throwaway copies and scratch files you put in a temporary
+directory, by the paths you wrote them to (a finished run left a result
+check's scripts and screenshots behind in the shared temporary folder).
+What the report or a record names as evidence is in `.harness/`, not there.
+
 ## 3. Keep what was learned
 
 - **The project's context file**: rewrite it for whoever opens this folder
@@ -117,12 +122,18 @@ id (never by name or port: the machine is shared).
   something that would change how a future, different project should be run
   (how this user wants requests read, a kind of mistake to avoid). Most
   projects add nothing, and none adds more than one. An entry is at most two
-  lines: the rule, and no more of what happened here than makes it clear.
+  lines of 80 characters: the rule, and no more of what happened here than
+  makes it clear.
   Every session reads that file, so the story of this project belongs in the
   report, and a fact about a tool or this machine in `CLAUDE.local.md`.
 - **The harness's `CLAUDE.local.md`**: add or correct facts about this machine
   that came up (something missing, a port in use, a tool that behaves
-  unexpectedly).
+  unexpectedly). A fact never points into a project's folder, this one
+  included: whoever reads a file there gets that project's context file and
+  conclusions attached (it happened: a tool kept in an earlier project
+  brought that run's decisions into a later run of a similar request). Copy
+  a tool that later projects will want to `projects/.machine/` with `cp`
+  and name that path.
 
 ## 4. Close
 

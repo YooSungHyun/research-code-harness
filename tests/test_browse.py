@@ -26,7 +26,21 @@ from urllib.parse import urlsplit
 
 from _support import BROWSE
 
+ADD_FORM = """<!doctype html><meta charset="utf-8"><title>Focus</title>
+<form id="f"><input id="new" autofocus><button>추가</button></form><input id="other"><ul id="list"></ul>
+<script>
+document.getElementById('f').addEventListener('submit', e => {
+  e.preventDefault(); const box = document.getElementById('new'); if (!box.value.trim()) return;
+  const li = document.createElement('li'); li.textContent = box.value; box.value = '';
+  document.getElementById('list').appendChild(li); AFTER
+});
+</script>"""
+
 PAGES = {
+    "keeps-focus.html": ADD_FORM.replace("AFTER", ""),
+    # After every addition the page moves the focus away, the way a list that
+    # is drawn again with an open editor in it did in a real run.
+    "steals-focus.html": ADD_FORM.replace("AFTER", "document.getElementById('other').focus();"),
     "index.html": """<!doctype html><meta charset="utf-8"><title>Todo</title>
 <h1>할 일</h1><form id="f"><input id="new"><button>추가</button></form><ul id="list"></ul>
 <p id="hidden" style="display:none">숨은 글자</p>
@@ -350,6 +364,25 @@ class Browse(Driver):
             self.assertEqual((self.ev / name).read_bytes()[:4], b"\x89PNG", name)
         self.assertIn("우유 사기", (self.ev / "page.txt").read_text())
         self.assertEqual(result["title"], "Todo")
+
+    def test_keys_go_to_whatever_has_the_focus_when_no_element_is_named(self):
+        # A real run: a page moved the focus after every answer and the second of
+        # two to-dos typed one after the other was lost; checks that named the
+        # field at every step passed, because naming it puts the focus back.
+        hands = [{"action": "click", "selector": "#new"},
+                 {"action": "type", "text": "우유 사기"}, {"action": "press", "key": "Enter"},
+                 {"action": "type", "text": "빵 사기"}, {"action": "press", "key": "Enter"},
+                 {"action": "expect_count", "selector": "#list li", "count": 2, "note": "both were added"}]
+        named = [{"action": "type", "selector": "#new", "text": "우유 사기"},
+                 {"action": "press", "selector": "#new", "key": "Enter"},
+                 {"action": "type", "selector": "#new", "text": "빵 사기"},
+                 {"action": "press", "selector": "#new", "key": "Enter"},
+                 {"action": "expect_count", "selector": "#list li", "count": 2}]
+        result = self.passes(steps=[self.goto("keeps-focus.html"), *hands,
+                                    {"action": "expect_text", "selector": "#list", "text": "빵 사기"},
+                                    {"action": "eval", "expression": "document.activeElement.id", "equals": "new"}])
+        self.passes(steps=[self.goto("steals-focus.html"), *named])  # what such a check cannot see
+        self.fails(steps=[self.goto("steals-focus.html"), *hands], at=7, because="expected 2")
 
     def test_an_expectation_that_does_not_hold_fails_and_says_where(self):
         self.fails(steps=[

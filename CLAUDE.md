@@ -92,9 +92,12 @@ generic caveats. When something fails, find out why before changing anything.
 The harness's files, other projects, and the user's own checkout of existing
 code are never written to. Three exceptions: a lesson added to the "Lessons"
 section below at the end of a project, facts about this machine in
-`CLAUDE.local.md`, and throwaway copies in a temporary directory. Reading is
-different: what the user's code needs and git does not hold (data, local
-configuration) may be read from their checkout. Git there is not reading:
+`CLAUDE.local.md` (a tool such a fact names goes to `projects/.machine/`),
+and throwaway copies in a temporary directory, removed before you finish or
+return. Another project's folder is not read either: its context file, with
+that run's conclusions, attaches itself to whoever reads a file there. The
+user's checkout may be read for what their code needs and git does not hold
+(data, local configuration). Git there is not reading:
 a plain `git status`, and `git diff` in any form, rewrite its `.git/index`.
 In their checkout run only `git --no-optional-locks -C <path>` with `status`,
 `log`, `show` or `ls-files`; do everything else in the copy. Python goes
@@ -206,7 +209,8 @@ Instructions are kept where they apply, not all in skills and prompts:
 - **This file** (committed): the rules above, and lessons that hold for every
   project.
 - **`CLAUDE.local.md`** here (not committed): facts about this machine. The
-  harness creates it on a new machine and keeps it current.
+  harness creates it on a new machine and keeps it current. It never points
+  into a project's folder: a tool worth keeping is in `projects/.machine/`.
 - **`projects/<name>/CLAUDE.md`**: one project's context, written when the
   project is created and kept current during the work. For a working copy of
   the user's own repository it is `CLAUDE.local.md` instead, so nothing is
@@ -217,8 +221,8 @@ Instructions are kept where they apply, not all in skills and prompts:
 ## Lessons
 
 Added by the harness at the end of a project, at most one per project and two
-lines each, only when something would change how a different future project
-should be run.
+lines each (of 80 characters), only when something would change how a
+different future project should be run.
 
 - 2026-11-27: Size words in a request are requirements ("작은" stays small).
   Reading more into a request than it says fails it as much as missing a part.
@@ -230,6 +234,8 @@ should be run.
   root before patching each: three one-line patches bred a fourth defect.
 - 2026-11-30: A sentence in an answer is a claim about every row of its table:
   check "only", "always" and ranges against all rows, not just the base case.
+- 2026-12-01: A UI check that sets focus and state itself at every step never
+  meets what a user leaves behind: let steps follow on as a person's hands do.
 
 ## Changing the harness itself
 

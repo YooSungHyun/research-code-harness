@@ -208,11 +208,11 @@ class PilotRegressions(unittest.TestCase):
     def test_a_lesson_is_two_lines_and_the_guide_says_so(self):
         # A finished project added two lessons of five and four lines to the
         # file every session reads.
-        self.assertIn("An entry is at most two\n  lines",
+        self.assertIn("An entry is at most two\n  lines of 80 characters",
                       self.text(".claude/skills/harness/phases/report.md"))
         text = self.text("CLAUDE.md")
         section = text[text.index("## Lessons"):text.index("## Changing the harness itself")]
-        self.assertIn("at most one per project and two\nlines each", section)
+        self.assertIn("at most one per project and two\nlines each (of 80 characters)", section)
         entries = re.split(r"(?m)^(?=- )", section)[1:]
         self.assertTrue(entries)
         for entry in entries:
@@ -265,6 +265,64 @@ class PilotRegressions(unittest.TestCase):
         # Five commands of two runs were refused: a relative read after a `cd`
         # into a variable or glob, and an `rm` of a path held in a variable.
         self.assertIn("Write paths out in commands", self.text("CLAUDE.md"))
+
+
+class AFeatureRunWithTwoTracks(unittest.TestCase):
+    """What the first real run that ended in two finished alternatives showed."""
+
+    def text(self, *parts: str) -> str:
+        return (ROOT.joinpath(*parts)).read_text()
+
+    def test_another_projects_folder_is_not_read_and_machine_facts_do_not_point_into_one(self):
+        # The machine facts named a tool inside an earlier project. Reading it
+        # attached that project's context file, and with it the decisions of
+        # the earlier run, to a run of a similar request.
+        rules = self.text("CLAUDE.md")
+        self.assertIn("Another project's folder is not read either", rules)
+        self.assertIn("a tool such a fact names goes to `projects/.machine/`", rules)
+        self.assertIn("It never points\n  into a project's folder", rules)
+        report = self.text(".claude/skills/harness/phases/report.md")
+        self.assertIn("A fact never points into a project's folder, this one\n  included", report)
+        self.assertIn("`projects/.machine/` with `cp`", report)
+        local = ROOT / "CLAUDE.local.md"  # not committed: there only on a machine that has run
+        if local.is_file():
+            named = set(re.findall(r"projects/([A-Za-z0-9._<>-]+)/", local.read_text()))
+            self.assertLessEqual(named, {"<name>", ".machine"}, "the machine facts point into a project")
+
+    def test_the_machine_folder_is_not_taken_for_a_project(self):
+        import importlib.util
+        import tempfile
+        spec = importlib.util.spec_from_file_location("hook_for_machine", ROOT / ".claude/hooks/harness_hook.py")
+        hook = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(hook)
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp) / ".machine"
+            folder.mkdir()
+            (folder / "tool.py").write_text("status: running\n")
+            hook.PROJECTS = Path(tmp)
+            self.assertEqual(hook.projects(), [])
+
+    def test_what_was_put_in_a_temporary_directory_is_removed(self):
+        # A result check left its scripts and screenshots in the shared temporary folder.
+        self.assertIn("throwaway copies in a temporary directory, removed before you finish or\nreturn",
+                      self.text("CLAUDE.md"))
+        self.assertIn("Remove the throwaway copies and scratch files you put in a temporary\ndirectory",
+                      self.text(".claude/skills/harness/phases/report.md"))
+
+    def test_tracks_that_differ_by_little_are_built_by_the_one_session(self):
+        # The run built both alternatives itself (a hundred lines apart) and
+        # had them reviewed apart; the guide asked for a worker per track.
+        build = self.text(".claude/skills/harness/phases/build.md")
+        self.assertIn("work the other tracks yourself too, one after the other", build)
+        self.assertIn("The independent review of\n  each track stays", build)
+        self.assertIn("Otherwise start one `track-worker` for each other track", build)
+
+    def test_a_browser_scenario_can_follow_a_users_hands(self):
+        # Checks that named the field at every step passed over a page that
+        # moved the focus; two reviewers found it by typing on.
+        skill = self.text(".claude/skills/harness-browser/SKILL.md")
+        self.assertIn("**`type` and `press` without a selector** send the keys to whatever has\n  the focus", skill)
+        self.assertIn("document.activeElement.id", skill)
 
 
 class AKeyInTheEnvironment(unittest.TestCase):

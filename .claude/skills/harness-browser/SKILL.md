@@ -94,6 +94,15 @@ action with its keys. What they mean, where it is not obvious:
   one element. With several matches the step fails rather than pick one for
   you; say which with a more specific selector or ` >> nth=0`. Selectors are
   Playwright selectors (CSS, `text=...`, `role=button[name="..."]`).
+- **`type` and `press` without a selector** send the keys to whatever has
+  the focus at that moment. A step that names its element puts the focus
+  there first, which a person does not do: they type, press Enter and type
+  again. So a scenario that names the element at every step cannot see a
+  page that moves the focus or loses what was half typed (one run's hundred
+  such checks passed while the second of two to-dos typed in a row was
+  lost). Let the steps of a flow follow each other without a selector at
+  least once, and say where the focus should be with
+  `{"action": "eval", "expression": "document.activeElement.id", "equals": "..."}`.
 - **`expect_text`** holds when some element with that text is visible, in the
   whole page or inside `selector`. Text is a case-insensitive substring
   ("Success" also matches "Unsuccessful"); `"exact": true` asks for the whole

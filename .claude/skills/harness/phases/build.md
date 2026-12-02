@@ -175,10 +175,16 @@ tree and are kept current as always.
 
 - You work the recommended track yourself, in `tracks/T1/`, with the loop
   above.
-- For each other track start one `track-worker`, all in a single message,
-  with the request verbatim, the harness root, the project folder, the track
-  id, its worktree, its branch and the ids of its work items. They run while
-  you work.
+- When the tracks differ by little (the same base, some dozens of lines of
+  their own each), work the other tracks yourself too, one after the other,
+  each in its own worktree: a `track-worker` is a whole new conversation
+  that has to learn the project first, and what it buys is only time. Say
+  in the report that one session built them. The independent review of
+  each track stays.
+- Otherwise start one `track-worker` for each other track, all in a single
+  message, with the request verbatim, the harness root, the project folder,
+  the track id, its worktree, its branch and the ids of its work items. They
+  run while you work.
 - Each track has its own copy of every tracked file, the project's context
   file included: a track's commands and notes go into the copy in its
   worktree and are committed there with its items. What everyone needs to

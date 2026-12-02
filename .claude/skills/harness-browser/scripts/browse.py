@@ -16,8 +16,9 @@ action is an error, so a misspelled key is never silently ignored.
                                      step unless it is the status expected
     click           selector
     fill            selector, value
-    type            selector, text           real keystrokes
-    press           key [selector]
+    type            text [selector]          real keystrokes
+    press           key [selector]           both: without a selector, to
+                                             whatever has the focus now
     select          selector, value
     check           selector
     uncheck         selector
@@ -97,7 +98,7 @@ ACTIONS = {  # action: (required keys, optional keys)
     "goto": (("url",), ("wait_until", "expect_status")),
     "click": (("selector",), ()),
     "fill": (("selector", "value"), ()),
-    "type": (("selector", "text"), ()),
+    "type": (("text",), ("selector",)),
     "press": (("key",), ("selector",)),
     "select": (("selector", "value"), ()),
     "check": (("selector",), ()),
@@ -521,7 +522,9 @@ def run_step(page, step: dict, out: Path, timeout: int, session: dict):
     def visible(locator, as_text: bool) -> int:
         return locator.evaluate_all(COUNT_VISIBLE_JS, as_text)
 
-    if action in ONE_ELEMENT:
+    if action == "type" and not one:
+        page.keyboard.type(step["text"])  # to whatever has the focus, as a person's hands do
+    elif action in ONE_ELEMENT:
         ONE_ELEMENT[action](one, step, timeout)
     elif action == "goto":
         errors = session["report"]["navigation_errors"]
