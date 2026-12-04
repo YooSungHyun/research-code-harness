@@ -111,7 +111,8 @@ never `git add -A` and never `git commit -a`: what they had not committed
 when the run started is still in this tree and is not yours to commit, and
 running their code leaves by-products (a lock file, build folders, caches)
 that are not part of the work and would end up in the branch they take
-back. Write the message in the repository's
+back. A file that holds a change of theirs as well as yours is committed
+with your part alone (`understand.md`, step 3). Write the message in the repository's
 own style and put nothing of the harness in it, no item id either: these
 commits become the user's history, and `[S3]` points at a plan they do not
 have. If one of its commit hooks rejects the commit, fix what it reports;

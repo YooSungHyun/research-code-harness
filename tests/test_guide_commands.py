@@ -137,7 +137,7 @@ class Scaffold(unittest.TestCase):
         self.assertIn("never `git add -A` and never `git commit -a`", (PHASES / "build.md").read_text())
         # the branch they were on has not moved, and the report's commands take them back and the work in
         self.assertEqual(sh("git rev-parse develop", repo).stdout, base)
-        take = block_with(PHASES / "report.md", "git switch <the branch they were on>")
+        take = block_with(PHASES / "report.md", "git switch <the branch they were on>     # back")
         back, merge, drop = [line.split("#")[0].strip() for line in take.splitlines()]
         sh(back.replace("<the branch they were on>", "develop"), repo)
         self.assertEqual((repo / "app.py").read_text(), "code\nhalf an idea of theirs\n")
@@ -146,6 +146,53 @@ class Scaffold(unittest.TestCase):
         self.assertEqual((repo / "feature.py").read_text(), "new\n")
         sh(drop.replace("<name>", "feat"), repo)
         self.assertEqual(branches(repo), ["develop"])
+
+    def test_work_on_a_file_they_were_changing_takes_only_its_own_part_and_can_be_taken_back(self):
+        # A real run added a line to a README that held an uncommitted line of
+        # the user's. It committed only its own line; its report then gave a
+        # plain `git switch`, which git refuses in exactly this case.
+        repo = self.tmp / "theirs"
+        repo.mkdir()
+        lines = [f"line {n}" for n in range(1, 13)]
+        (repo / "notes.md").write_text("\n".join(lines) + "\n")
+        sh("git init -q -b develop && git add -A && git commit -q -m base", repo)
+        theirs = "\n".join(lines + ["a thought of theirs"]) + "\n"
+        (repo / "notes.md").write_text(theirs)                               # changed, not committed
+        (repo / "wip.txt").write_text("uncommitted\n")
+        sh(block_with(PHASES / "understand.md", "git rev-parse --abbrev-ref HEAD").replace("<name>", "feat"), repo)
+        # the item changes the same file, at the other end
+        both = "\n".join(["the run's line"] + lines + ["a thought of theirs"]) + "\n"
+        (repo / "notes.md").write_text(both)
+        patch = sh("git diff -- notes.md", repo).stdout
+        head, *hunks = re.split(r"(?m)^(?=@@ )", patch)
+        self.assertEqual(len(hunks), 2, "the two changes are apart, so git shows them as two hunks")
+        (self.tmp / "mine.patch").write_text(head + hunks[0])               # only the run's hunk
+        self.assertIn("`git apply --cached`", (PHASES / "understand.md").read_text())
+        sh(f"git apply --cached {self.tmp / 'mine.patch'} && git commit -q -m 'add a line'", repo)
+        self.assertNotIn("a thought of theirs", sh("git show HEAD:notes.md", repo).stdout)
+        self.assertEqual((repo / "notes.md").read_text(), both)
+        self.assertEqual(sh("git status --porcelain", repo).stdout, " M notes.md\n?? wip.txt\n")
+        # the plain commands of the report do not work here, which is why it has others for this case
+        plain = block_with(PHASES / "report.md", "git switch <the branch they were on>     # back")
+        refused = sh(plain.splitlines()[0].split("#")[0].replace("<the branch they were on>", "develop"),
+                     repo, check=False)
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertEqual(sh("git rev-parse --abbrev-ref HEAD", repo).stdout.strip(), "harness/feat")
+        # and the report guide has them tried in a copy first, so that what is written down works
+        copy_block = block_with(PHASES / "report.md", 'cp -a . "$tmp/take"')
+        out = sh(copy_block + " && git status --porcelain && pwd", repo).stdout
+        copy = Path(out.split()[-1])
+        self.addCleanup(shutil.rmtree, copy.parent, ignore_errors=True)
+        self.assertIn(" M notes.md", out)
+        take = block_with(PHASES / "report.md", "git stash -u")
+        commands = " && ".join(line.split("#")[0].strip() for line in take.splitlines())
+        for folder in (copy, repo):                                          # in the copy, then for real
+            sh(commands.replace("<the branch they were on>", "develop").replace("<name>", "feat"), folder)
+            self.assertEqual(sh("git rev-parse --abbrev-ref HEAD", folder).stdout.strip(), "develop")
+            self.assertEqual((folder / "notes.md").read_text(), both)        # the work and their thought
+            self.assertEqual(sh("git show HEAD:notes.md", folder).stdout, "\n".join(["the run's line"] + lines) + "\n")
+            self.assertEqual(sh("git status --porcelain", folder).stdout, " M notes.md\n?? wip.txt\n")
+            self.assertEqual(sh("git stash list", folder).stdout, "")
 
     def test_a_repository_named_in_the_request_is_cloned_here_and_never_written_to(self):
         repo = self._their_repo()

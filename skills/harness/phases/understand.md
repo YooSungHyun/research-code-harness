@@ -121,13 +121,22 @@ is left where it is, and the report tells them how to merge the work or drop
 it. The last line keeps the harness's records out of every commit without
 touching their `.gitignore` (from a subfolder of the repository, or in a
 linked worktree, the file is the one `git rev-parse --git-path info/exclude`
-names). Three things to keep straight, and to note in the context file:
+names). Four things to keep straight, and to note in the context file:
 
 - What they had not committed stays in the working tree and stays theirs.
   The run does not stage, stash, revert or tidy it, and commits only the
   files of its own items, by name (`build.md`, step 5). If an item has to
-  change a file they were in the middle of changing, that commit carries
-  their part of the file too: say so in the report.
+  change a file they were in the middle of changing, commit your part of it
+  alone: `git diff -- <file>` shows both, a patch that holds only your hunks
+  goes into the index with `git apply --cached`, and `git diff --cached`
+  must then show nothing of theirs. Their part stays in the working tree,
+  uncommitted. Where the two cannot be told apart (the same lines), the
+  commit carries their part too: say so in the report.
+- Nothing in the folder is deleted to tidy up, not even a cache or a build
+  folder: what was there before the run cannot be told, by looking, from
+  what a command of yours just made (a run deleted bytecode from a
+  `__pycache__` that was the user's). What running their code leaves behind
+  stays where it falls, ignored.
 - Files their code needs that git does not hold (data, local configuration,
   a `.env`) are here and are used as they are. They are not committed, not
   copied anywhere else and not printed.

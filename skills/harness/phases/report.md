@@ -66,8 +66,32 @@ watching:
   git branch -D harness/<name>             # or: drop it instead
   ```
 
-  If what they had left uncommitted is still in the tree, say that it is
-  untouched and goes with them when they switch back. For a clone of a
+  That is enough when the work changed no file that still holds a change of
+  theirs. When it did (a file is in one of your commits and in `git status`
+  as well), git refuses the switch and the merge rather than overwrite their
+  change, so what they had left uncommitted is set aside for the moment and
+  put back on top:
+
+  ```bash
+  git stash -u                             # what they had not committed, set aside
+  git switch <the branch they were on>
+  git merge harness/<name>                 # take the work (to drop it: leave this out, delete the branch)
+  git stash pop                            # and back, on top of it
+  ```
+
+  These commands are the user's to run and cannot be tried in their folder.
+  Try them where it costs nothing, in a throwaway copy of the folder with
+  their uncommitted changes in it,
+
+  ```bash
+  tmp=$(mktemp -d) && cp -a . "$tmp/take" && cd "$tmp/take"
+  ```
+
+  see that what they had left uncommitted is all there afterwards, remove
+  the copy, and write down the commands that worked. (A report said their
+  changes would "go with them" through a plain switch; git refused it, and
+  the merge too.) Say that what they had left uncommitted was not touched,
+  and which commands carry it along. For a clone of a
   repository the request named, the command that brings the branch into
   their repository without touching anything else there is
 
