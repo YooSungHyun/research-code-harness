@@ -22,8 +22,8 @@ concrete use in this project.
 
 - `claude plugin list --json` - installed plugins, their scope, enabled or not
 - `claude mcp list` - configured MCP servers
-- the skills and agents of this session, and the harness's own
-  (`.claude/skills/`, `.claude/agents/`), including browser checking
+- the skills and agents of this session, the harness's own among them
+  (browser checking is one of its skills)
 - command-line tools on the machine (`command -v ...`)
 
 A need that is already covered needs nothing new.
@@ -68,7 +68,7 @@ takes: install it just before, remove it as soon as the child returns. If a
 later piece of work needs it again, install it again then. Tooling left
 installed "for later" is what gets forgotten when a run ends early.
 
-Install with local scope, so nothing outside this repository changes:
+Install with local scope, so nothing outside this folder changes:
 
 ```bash
 claude plugin install <name>@<marketplace> --scope local
@@ -86,21 +86,21 @@ line per item:
 Record only what you installed. What was on the machine before is not yours to
 remove.
 
-Then start the child session from the harness root, with the Bash tool's
+Then start the child session from the project folder, with the Bash tool's
 `run_in_background` (real work takes longer than a foreground command may
 run) and its output in a file:
 
 ```bash
-mkdir -p projects/<name>/.harness/tooling
+mkdir -p .harness/tooling
 env -u CLAUDECODE -u CLAUDE_CODE_SESSION_ID -u CLAUDE_CODE_ENTRYPOINT -u CLAUDE_CODE_CHILD_SESSION \
   CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0 \
-  claude -p "You are doing one task inside the existing harness project projects/<name>. Do not invoke the harness skill and do not create a project. <the request verbatim, what to do, the file to write>" \
-  --permission-mode auto < /dev/null > projects/<name>/.harness/tooling/<task>.log 2>&1
+  claude -p "You are doing one task inside the harness run of this folder (.harness/). Do not invoke the harness skill and do not start a run of your own. <the request verbatim, what to do, the file to write>" \
+  --permission-mode auto < /dev/null > .harness/tooling/<task>.log 2>&1
 ```
 
-The first two sentences of that prompt matter: the child loads the harness's
-`CLAUDE.md`, which tells a session that receives a request to start a new
-project with it. Treat the child like any other agent: give it the request
+The first two sentences of that prompt matter: the child has the harness
+plugin too, and its `harness` skill offers itself to any session that is
+handed a request. Treat the child like any other agent: give it the request
 verbatim and a file to write, and check what it returns.
 
 When it has returned, run the removal command of each line, confirm the thing

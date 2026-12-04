@@ -3,7 +3,7 @@
 
     scripts/cost.py <session id | session log (.jsonl)> [...]
 
-A session's log in projects/.runs/ gives only the total. Claude Code keeps a
+A session's log in a run's .harness/.runs/ gives only the total. Claude Code keeps a
 transcript of every session and of every agent it started, with the final
 token counts of each call; this reads those and prints, per kind of actor
 (the session itself, each kind of agent), what was spent and on what:
@@ -51,7 +51,7 @@ def events(path: Path):
 
 
 def session_of(argument: str) -> str:
-    """A session id as given, or the one a session log in projects/.runs/ carries."""
+    """A session id as given, or the one a session log (.harness/.runs/*.jsonl) carries."""
     path = Path(argument)
     if not path.is_file():
         return argument

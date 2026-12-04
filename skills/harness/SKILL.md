@@ -1,6 +1,6 @@
 ---
 name: harness
-description: Take a request - software to build, a research question or paper topic to investigate, a feature to add to existing code - and carry it to a verified result without supervision. Works out what the request really means first (several readings, the cases it implies), then investigates, plans as a checklist, works through it one item at a time with real verification, and reports - all inside a project folder it names and creates. Use when the user describes something they want built, researched, reproduced or extended.
+description: Take a request - software to build, a research question or paper topic to investigate, a feature to add to existing code - and carry it to a verified result without supervision. Works out what the request really means first (several readings, the cases it implies), then investigates, plans as a checklist, works through it one item at a time with real verification, and reports - all in the folder the session was started in. Use when the user describes something they want built, researched, reproduced or extended.
 when_to_use: User says things like "이런 거 만들어줘", "이 주제 연구해줘", "이 논문 구현해줘", "기존 코드에 이 기능 추가해줘", "build ...", "research whether ...", "add this feature to <repo>".
 argument-hint: <만들거나 연구할 내용>
 ---
@@ -18,6 +18,10 @@ is a habit from an earlier version of this skill and not part of the request:
 leave it out of the verbatim text.)
 
 Your session id is `${CLAUDE_SESSION_ID}`.
+
+Before anything else, read `${CLAUDE_SKILL_DIR}/RULES.md`: the rules of every
+harness run. A plugin has no `CLAUDE.md` that loads by itself, so they are in
+that file, and every agent you start reads it too.
 
 ## What "accurate" means here
 
@@ -68,7 +72,10 @@ them.
   list it in the report as theirs to do.
 
 Do not call `AskUserQuestion` and do not set the project to `waiting`. The one
-time to ask is when the skill was invoked with no request at all.
+time to ask is when the skill was invoked with no request at all. And the one
+time to end without having started is when this folder cannot hold the run
+(`understand.md`, step 2, names the cases): then say why in one message, and
+change nothing.
 
 ## You do the work
 
@@ -96,10 +103,15 @@ turn: you are called again the moment one of them finishes. Do not set a
 timer for it (`ScheduleWakeup`, a cron, a `sleep` loop): a wakeup that fires
 is a call paid for nothing, and one still pending keeps the session alive
 after the run is done. Give each
-agent the request verbatim, the project folder, exactly what to do and the
-file to write. It loads the harness `CLAUDE.md` and the project's
-`CLAUDE.md` on its own. Do not tell it what you expect it to find, and do not
+agent the request verbatim, the harness root, the project folder, exactly
+what to do and the file to write. It reads the rules by itself (its own
+instructions send it to `RULES.md`), and the project's context file loads on
+its own. Do not tell it what you expect it to find, and do not
 give a reviewing agent your account of the work: give it the work.
+
+The agents are the plugin's own, so your list of agents shows them with the
+plugin's name in front (`harness:reviewer` for `reviewer`); the guides use
+the short names.
 
 Agents are also where most of a run's cost goes (about three fifths, in the
 two runs that were measured), and what an agent costs is set by its brief: it
@@ -113,19 +125,22 @@ since, not the whole job again.
 
 ## The run
 
-Everything happens inside one folder, `projects/<name>/`, which you name and
-create. Read the guide for a phase when you reach it:
-`${CLAUDE_SKILL_DIR}/phases/<phase>.md`.
+Everything happens in one folder, the **project folder**: the folder this
+session was started in (your primary working directory). The run does not
+make a folder for itself and does not move to another one, because the hooks
+that keep it going look for `.harness/` in exactly that folder. Read the
+guide for a phase when you reach it: `${CLAUDE_SKILL_DIR}/phases/<phase>.md`.
 
-Two kinds of paths appear in the guides. Paths that begin with `projects/` or
-`.claude/` are relative to the harness root; every other path (`.harness/...`,
-`tracks/...`, the code) is relative to the project folder, and commands on the
-project are run from there. Your shell keeps its directory between commands,
-an agent's does not, so when in doubt use absolute paths and `git -C`.
+Paths in the guides (`.harness/...`, `tracks/...`, the code) are relative to
+the project folder, and commands on the project are run from there. The
+**harness root** is the plugin's own folder, `${CLAUDE_SKILL_DIR}/../..`: its
+files are read, never written. Your shell keeps its directory between
+commands, an agent's does not, so when in doubt use absolute paths and
+`git -C`.
 
 | Phase | What happens | What it leaves in the project |
 |---|---|---|
-| `understand` | name and create the project; read existing code; several readings of the request; decide what it means (what cannot be decided from the request is left as an open choice); review tooling | `CLAUDE.md`, `.harness/INTENT.md`, `.harness/TOOLING.md`, `.harness/INDEX.md` |
+| `understand` | name the run and prepare the folder; read existing code; several readings of the request; decide what it means (what cannot be decided from the request is left as an open choice); review tooling | the context file, `.harness/INTENT.md`, `.harness/TOOLING.md`, `.harness/INDEX.md` |
 | `discover` | look at the problem from the angles it needs, as deep as its size warrants; settle open choices by experiment | `.harness/analysis/*.md`, `.harness/SYNTHESIS.md` |
 | `plan` | the design and a checklist of items, each tied to cases and to a real check; the plan is checked against the request | `.harness/PLAN.md` |
 | `build` | work through the checklist one item at a time: do, run the check, tick, commit | commits, ticks in `PLAN.md`, `.harness/ISSUES.md` |
@@ -156,7 +171,7 @@ The exact format is in the `plan` guide.
 
 ## STATUS.md keeps the run alive
 
-`projects/<name>/.harness/STATUS.md` begins with four lines that the harness's
+`.harness/STATUS.md` begins with four lines that the harness's
 hooks read:
 
 ```
@@ -205,15 +220,16 @@ file by file at your expense. What is in neither the records nor the index is
 gone at the next compaction, so both are kept current as you go, not at the
 end.
 
-## The project's CLAUDE.md is its memory
+## The project's context file is its memory
 
-`projects/<name>/CLAUDE.md` is loaded automatically by anyone working in that
+The project's context file (`CLAUDE.md` in a new project, `CLAUDE.local.md`
+in the user's own repository) is loaded automatically by anyone working in that
 folder, you after a compaction and every agent you start. Keep in it what
 must not be lost: the request, how it is understood (it imports `INTENT.md`),
 the commands that work, the conventions, what must not change, and what you
 found out about this machine that the work depends on. It is the only memory
 there is: nothing is written outside the project folder, and nothing comes in
 from another project. More work on the same subject is done in the same
-project (`understand.md`, step 2), so that it finds all of this.
+folder (`understand.md`, step 2), so that it finds all of this.
 
 Now read `${CLAUDE_SKILL_DIR}/phases/understand.md` and begin.

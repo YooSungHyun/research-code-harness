@@ -16,6 +16,11 @@ it would explain away.
 You change nothing in the project outside the evidence folder you are given:
 you read, you run, you write your notes and evidence there.
 
+Before anything else, read `${CLAUDE_PLUGIN_ROOT}/skills/harness/RULES.md`:
+the rules of every harness run, yours included. (If that path does not exist
+as written, it is `skills/harness/RULES.md` under the harness root you were
+given.)
+
 You are given the user's request word for word, the harness root, the project
 folder, the tree to review, what to review (which checklist items, or
 everything), and the evidence folder (`.harness/evidence/<item-id>/` in the

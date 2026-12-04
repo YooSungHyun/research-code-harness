@@ -1,16 +1,25 @@
 #!/usr/bin/env python3
 """Run a request through the harness unattended, and keep it going until done.
 
-    scripts/run.sh "what to build or research"   start a project (or continue the
-                                                 earlier one the request is about)
-    scripts/run.sh --resume <name>               continue projects/<name>
-    scripts/run.sh -- "-a request that starts with a dash"
+Start it in the folder the work is for. A run lives in the folder it was
+started in: its records are in .harness/ there, and so are the logs.
 
-Start it (in tmux, say) and come back later. Each round is one headless Claude
-Code session. A session can end before the project is finished (a usage limit,
-a crash, a network restart); the runner then waits and starts a new session
-that resumes the project from its records. It stops when the project's status
+    <harness>/scripts/run.sh "what to build or research"   start a run here (or go on
+                                                           with the unfinished one the
+                                                           request is about)
+    <harness>/scripts/run.sh --resume                      continue the run of this folder
+    <harness>/scripts/run.sh -- "-a request that starts with a dash"
+
+Leave it running (in tmux, say) and come back later. Each round is one headless
+Claude Code session. A session can end before the run is finished (a usage
+limit, a crash, a network restart); the runner then waits and starts a new
+session that resumes the run from its records. It stops when the run's status
 is `done`.
+
+The sessions load the harness from the folder this script is in (--plugin-dir),
+so it does not have to be installed as a plugin, and they get the permission
+rules of the harness's own .claude/settings.json: no sudo, no reading of a
+.env, and a push needs a yes that nobody is there to give.
 
 Environment (whole numbers of seconds unless said otherwise):
   HARNESS_PERMISSION_MODE  permission mode of the sessions (default: auto). A
@@ -32,23 +41,26 @@ Environment (whole numbers of seconds unless said otherwise):
                            own Claude Code setting applies.
 
 Exit codes:
-  0  the project is done
+  0  the run is done
   1  the runner itself failed (the message says how)
   2  wrong usage, or a setup that can never work (no claude executable, ...)
-  3  the project's records disappeared, or another runner is on the project
+  3  the run's records disappeared, or another runner is on this folder
   4  stalled: 5 sessions in a row ended `waiting` with nothing changed
   5  the session limit was reached
   129, 130, 143  interrupted (HUP, Ctrl+C, TERM); the running session is ended too
 
-A file `.env` in the harness root is read first: `NAME=value` lines, which
+A file `.env` in the harness root (the folder that holds this script's
+scripts/, not the folder the run is for) is read first: `NAME=value` lines, which
 count as if they were in the environment (a variable that really is in the
 environment wins). It is the place for an API key. If it holds a credential
 it must be readable by you alone (`chmod 600 .env`); the runner refuses a
 key file that other users of the machine can read.
 
-Logs are in projects/.runs/: one .jsonl per session, one runner-*.log per run.
-Each session's cost is printed when it ends, and at the end what the run spent
-it on (scripts/cost.py prints the same for any session).
+Logs are in .harness/.runs/ of the folder: one .jsonl per session, one
+runner-*.log per run. Until the first session has made .harness/, its log is
+kept in the temporary directory, so that an empty folder is still empty when
+the run prepares it. Each session's cost is printed when it ends, and at the
+end what the run spent it on (scripts/cost.py prints the same for any session).
 """
 
 from __future__ import annotations
@@ -62,16 +74,19 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
 sys.dont_write_bytecode = True  # importing the hook must not leave __pycache__ beside it
 
-ROOT = Path(__file__).resolve().parent.parent
-PROJECTS = ROOT / "projects"
-LOGS = PROJECTS / ".runs"
-HOOK = ROOT / ".claude" / "hooks" / "harness_hook.py"
+ROOT = Path(__file__).resolve().parent.parent  # the harness: read, never written
+PROJECT = Path.cwd()                           # the folder the run is for
+RECORDS = PROJECT / ".harness"
+LOGS = RECORDS / ".runs"
+HOOK = ROOT / "hooks" / "harness_hook.py"
 COST = Path(__file__).resolve().with_name("cost.py")
+SETTINGS = ROOT / ".claude" / "settings.json"  # the permission rules of a run's sessions
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
 ENV_FILE = ROOT / ".env"
 SECRET_NAME = re.compile(r"KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL", re.I)
@@ -83,22 +98,46 @@ INHERITED = ("CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_ENTRYPOINT",
 SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
 STALL_AFTER = 5       # sessions in a row that ended `waiting` with nothing changed
 LONGEST_WAIT = 3600   # the retry wait doubles up to this
-UNWALKED = {".git", ".venv", "__pycache__"}
+UNWALKED = {".git", ".venv", "__pycache__", ".runs", ".hook"}  # the last two: this runner's logs, the hook's count
 
 hook = None           # the harness's own parser of STATUS.md and PLAN.md
-_runlog = None        # the runner's own log file
+_runlog = None        # the runner's own log file, opened once the run has records
+_runlog_name = ""     # its name, fixed when the runner starts
+_unlogged: list[str] = []  # what was said before there was a place to log it
 _session = None       # the running session (a Popen), for die() and the signal handler
 _kill_grace = 10
 
 
+def records_exist() -> bool:
+    return (RECORDS / "STATUS.md").is_file()
+
+
+def open_runlog() -> None:
+    """The runner's log is in the run's records, and they are not made by the
+    runner: a folder that was empty stays empty until the run prepares it."""
+    global _runlog
+    if _runlog is not None or not _runlog_name or not records_exist():
+        return
+    try:
+        LOGS.mkdir(parents=True, exist_ok=True)
+        _runlog = open(LOGS / _runlog_name, "a")
+        _runlog.write("".join(line + "\n" for line in _unlogged))
+        _unlogged.clear()
+    except OSError:
+        _runlog = None
+
+
 def say(message: str, error: bool = False) -> None:
     line = f"[harness-run {time.strftime('%m-%d %H:%M:%S')}] {message}"
+    open_runlog()
     if _runlog:
         try:
             _runlog.write(line + "\n")
             _runlog.flush()
         except (OSError, ValueError):
             pass
+    elif len(_unlogged) < 10_000:
+        _unlogged.append(line)
     stream = sys.stderr if error else sys.stdout
     try:
         print(line, file=stream, flush=True)
@@ -161,7 +200,7 @@ def on_signal(signum, _frame):
 
 
 def usage_error(message: str):
-    print(f"{message}\n\n{__doc__.split('Start it')[0].rstrip()}\n\n(--help shows everything)",
+    print(f"{message}\n\n{__doc__.split('Leave it running')[0].rstrip()}\n\n(--help shows everything)",
           file=sys.stderr)
     sys.exit(2)
 
@@ -212,20 +251,13 @@ def read_env_file(path: Path) -> tuple[dict[str, str], str | None]:
     return found, None
 
 
-def safe(name: str) -> str:
-    return "".join(c if c.isalnum() or c in "-_." else "_" for c in name)[:60] or "_"
-
-
 def status_of(project: Path) -> str:
     return str(hook.summary(project).get("status", "")).strip().lower()
 
 
 def all_projects() -> list[Path]:
-    try:
-        entries = sorted(PROJECTS.iterdir())  # iterdir + is_file follow symlinks
-    except OSError:
-        return []
-    return [p for p in entries if (p / ".harness" / "STATUS.md").is_file()]
+    """The run of this folder, if it has records: a list of one or none."""
+    return [PROJECT] if records_exist() else []
 
 
 def session_line(project: Path) -> str:
@@ -289,16 +321,23 @@ def fingerprint(project: Path | None):
     return (json.dumps(state["items"]), state.get("phase"), state.get("next"), count, newest)
 
 
-def try_lock(name: str) -> int | None:
-    """An exclusive lock on a project's name, or None when another runner holds it."""
-    LOGS.mkdir(parents=True, exist_ok=True)
-    fd = os.open(LOGS / f"{safe(name)}.lock", os.O_RDWR | os.O_CREAT, 0o644)
+def lock_folder() -> bool:
+    """One runner per folder. The lock is on the folder itself, so that nothing
+    has to be written into it before the run starts. False when another runner
+    holds it; where the folder cannot be locked at all, the run goes on."""
+    try:
+        fd = os.open(PROJECT, os.O_RDONLY)
+    except OSError:
+        return True
     try:
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        os.close(fd)
+        return False
     except OSError:
         os.close(fd)
-        return None
-    return fd  # held until it is closed, or this process ends
+        return True
+    return True  # held until this process ends: the descriptor is deliberately kept open
 
 
 def tail(log: Path, size: int) -> list[str]:
@@ -353,7 +392,7 @@ class Run:
         global _kill_grace
         self.request, self.start = request, project
         self.project: Path | None = None
-        self.locks: dict[str, int] = {}
+        self.spooled: list[Path] = []  # session logs still in the temporary directory
         self.sessions_before: dict[str, str] = {}
         self.done_since: float | None = None
         self.cost, self.costed, self.ran = 0.0, 0, 0  # dollars reported, by how many of the sessions run
@@ -363,7 +402,7 @@ class Run:
             print(f"cannot find the claude executable ({named!r}): HARNESS_CLAUDE takes a path "
                   "or a name on PATH, without arguments", file=sys.stderr)
             sys.exit(2)
-        self.claude = os.path.abspath(found)  # sessions themselves start in the harness root
+        self.claude = os.path.abspath(found)
         self.mode = os.environ.get("HARNESS_PERMISSION_MODE") or "auto"
         self.retry_wait = env_int("HARNESS_RETRY_WAIT", 600, high=7 * 86400)
         self.max_sessions = env_int("HARNESS_MAX_SESSIONS", 200, low=1, high=100_000)
@@ -394,46 +433,64 @@ class Run:
         self.env.setdefault("CLAUDE_CODE_PROMPT_CACHE_TTL", "1h")
 
     def adopt(self, project: Path) -> None:
-        """This is the project being worked on: say so, and keep other runners off it."""
-        if self.project is None or project.name != self.project.name:
-            say(f"project: projects/{project.name}")
+        """The run of this folder has records carrying one of our sessions: from
+        now on it is resumed, not started."""
+        if self.project is None:
+            say(f"the run: {project}")
         self.project = project
-        if project.name not in self.locks:
-            fd = try_lock(project.name)
-            if fd is None:
-                die(3, f"another runner is already working on projects/{project.name}")
-            self.locks[project.name] = fd
 
-    def lock_free(self, name: str) -> bool:
-        if name in self.locks:
-            return True
-        fd = try_lock(name)
-        if fd is not None:
-            os.close(fd)
-        return fd is not None
+    def log_for(self, number: int) -> Path:
+        """Where a session's output goes. In the run's records once it has any;
+        until then in the temporary directory, so that the folder is not
+        written to before the run has prepared it."""
+        name = (f"{'resume' if self.project else 'new'}-{time.strftime('%Y%m%d-%H%M%S')}"
+                f"-{os.getpid()}-{number}.jsonl")
+        if records_exist():
+            LOGS.mkdir(parents=True, exist_ok=True)
+            return LOGS / name
+        log = Path(tempfile.mkdtemp(prefix="harness-run-")) / name
+        self.spooled.append(log)
+        return log
+
+    def keep(self, log: Path) -> Path:
+        """Once the run has records, move there the logs that had to start in
+        the temporary directory. Returns where `log` is now."""
+        if not records_exist():
+            return log
+        for spooled in list(self.spooled):
+            try:
+                LOGS.mkdir(parents=True, exist_ok=True)
+                kept = Path(shutil.move(str(spooled), str(LOGS / spooled.name)))
+                os.rmdir(spooled.parent)
+            except OSError:
+                continue
+            self.spooled.remove(spooled)
+            if spooled == log:
+                log = kept
+        return log
 
     def session(self, number: int) -> tuple[int, float, Path, float]:
         """One headless session, in its own process group. Returns its exit
         code, how long it ran, its log, and when it started (wall clock)."""
         global _session
-        name = self.project.name if self.project else None
-        prompt = f"/harness-resume {name}" if name else f"/harness {self.request}"
+        # `take-over`: the session that had the run is gone, or this runner would not be here.
+        prompt = "/harness:harness-resume take-over" if self.project else f"/harness:harness {self.request}"
         shown = " ".join(prompt.split())
         try:
-            LOGS.mkdir(parents=True, exist_ok=True)
-            log = LOGS / (f"{safe(name or 'new')}-{time.strftime('%Y%m%d-%H%M%S')}"
-                          f"-{os.getpid()}-{number}.jsonl")
+            log = self.log_for(number)
             say(f"session {number} start: {shown[:200]}{'...' if len(shown) > 200 else ''} (log: {log})")
             since, started = time.time(), time.monotonic()
-            command = [self.claude, "-p", prompt, "--permission-mode", self.mode,
-                       "--output-format", "stream-json", "--verbose"]
+            command = [self.claude, "-p", prompt, "--plugin-dir", str(ROOT),
+                       "--permission-mode", self.mode, "--output-format", "stream-json", "--verbose"]
+            if SETTINGS.is_file():
+                command += ["--settings", str(SETTINGS)]
             if self.effort != "inherit":
                 command += ["--effort", self.effort]
             with open(log, "wb") as out:
                 _session = subprocess.Popen(
                     command,
                     stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT,
-                    cwd=ROOT, env=self.env, start_new_session=True)
+                    cwd=PROJECT, env=self.env, start_new_session=True)
         except OSError as exc:  # no log folder, not executable, argument list too long
             die(2, f"cannot start a session: {exc}")
         self.done_since = None
@@ -446,6 +503,10 @@ class Run:
                 except Exception as exc:  # noqa: BLE001 - a failed look must not end a session
                     say(f"(could not check on the session: {type(exc).__name__}: {exc})")
         elapsed = time.monotonic() - started
+        kept = self.keep(log)
+        if kept != log:
+            say(f"session {number}: its log is now {kept}")
+        log = kept
         cost = cost_of(log)
         self.ran += 1
         if cost is not None:
@@ -475,12 +536,12 @@ class Run:
                 # A working session writes to its log all the time. One that is done and
                 # silent is waiting for something that will not matter any more: a wakeup
                 # it scheduled for itself, or a process it left behind.
-                say(f"projects/{self.project.name} is done and its session has written nothing "
+                say(f"the run is done and its session has written nothing "
                     f"for {int(quiet)}s: it is only waiting (a timer it set, or a process it "
                     "left running), so it is ended here")
                 end_session()
             elif done_for >= self.done_grace:
-                say(f"projects/{self.project.name} has been done for {int(done_for)}s "
+                say(f"the run has been done for {int(done_for)}s "
                     "but its session has not exited; ending the session")
                 end_session()
         else:
@@ -491,23 +552,25 @@ class Run:
             end_session()
 
     def locate(self, log: Path, since: float) -> None:
-        """Which project did that session work on? The one carrying its id."""
+        """Did that session work on the run of this folder? It did if the records
+        carry its id. Records that are there but carry another id are an earlier
+        run, or one somebody else is working on: not ours until a session of
+        ours has taken them over."""
         session_id = session_id_of(log)
         found = project_of_session(session_id)
-        if found is None and self.project and (self.project / ".harness" / "STATUS.md").is_file():
-            return  # the session did not get as far as taking the project over
+        if found is None and self.project and records_exist():
+            return  # the session did not get as far as taking the run over
         if found is None and session_id is None:
-            # A log without a session id: the project this session created or took
+            # A log without a session id: the run this session started or took
             # over (its `session:` line is new), not one somebody else is working on.
             taken = [p for p in all_projects() if touched(p) >= since - 1
-                     and self.sessions_before.get(p.name) != session_line(p)
-                     and self.lock_free(p.name)]
-            found = max(taken, key=lambda p: (status_of(p) != "done", touched(p))) if taken else None
+                     and self.sessions_before.get(p.name) != session_line(p)]
+            found = taken[0] if taken else None
         if found:
             self.adopt(found)
         elif self.project:
-            die(3, f"the records of projects/{self.project.name} are gone "
-                   "(.harness/STATUS.md is missing and no project carries the last session)")
+            die(3, f"the records of the run in {self.project} are gone "
+                   "(.harness/STATUS.md is missing)")
 
     def finished(self) -> int:
         state = hook.summary(self.project)
@@ -516,7 +579,7 @@ class Run:
             counts += f", {state['closed']} closed without passing"
         report = self.project / ".harness" / "REPORT.md"
         where = f"Report: {report}" if report.is_file() else "No REPORT.md was written."
-        say(f"done: projects/{self.project.name} ({counts}). {where}")
+        say(f"done: {self.project} ({counts}). {where}")
         if self.costed:
             rest = "" if self.costed == self.ran else " (a session that was cut off reports none; the lines below count all of them)"
             say(f"cost reported by {self.costed} of {self.ran} session(s) of this runner: ${self.cost:.2f}{rest}")
@@ -555,7 +618,7 @@ class Run:
             if self.project and status_of(self.project) == "done":
                 return self.finished()
             if not self.project:
-                say("no project yet; the request will be sent again")
+                say("no run was started yet; the request will be sent again")
             changed = self.project is not None and fingerprint(self.project) != before
             quick = elapsed < self.quick
             if changed:
@@ -563,7 +626,7 @@ class Run:
             elif not quick and self.project and status_of(self.project) == "waiting":
                 stalls += 1  # a failed start is not a stall: it never got to try
                 if stalls >= STALL_AFTER:
-                    say(f"projects/{self.project.name} ended `waiting` in {STALL_AFTER} sessions "
+                    say(f"the run in {self.project} ended `waiting` in {STALL_AFTER} sessions "
                         "in a row with nothing changed; giving up", error=True)
                     return 4
             if quick or not changed:
@@ -579,31 +642,30 @@ class Run:
                 wait = self.retry_wait
                 time.sleep(self.pause)
         if self.project:
-            state = f"projects/{self.project.name} is {status_of(self.project) or 'without a status'}"
+            state = f"the run in {self.project} is {status_of(self.project) or 'without a status'}"
         else:
-            state = "no project was created"
+            state = "no run was started"
         say(f"stopped after {self.max_sessions} sessions; {state}", error=True)
         return 5
 
 
 def parse(argv: list[str]) -> tuple[str | None, Path | None]:
-    """(request, None) for new work, (None, project) for --resume."""
+    """(request, None) for new work, (None, the folder) for --resume."""
     if not argv:
-        usage_error("nothing to do: give a request, or --resume <name>")
+        usage_error("nothing to do: give a request, or --resume")
     first = argv[0]
     if first in ("-h", "--help"):
         print(__doc__.strip())
         sys.exit(0)
     if first == "--resume":
-        if len(argv) != 2:
-            usage_error("--resume takes exactly one project name")
-        name = argv[1].rstrip("/")  # shell completion adds a slash
-        if not name or name in (".", "..") or "/" in name or "\\" in name or "\0" in name:
-            usage_error(f"--resume takes the name of a folder in projects/, not a path: {argv[1]!r}")
-        if not (PROJECTS / name / ".harness" / "STATUS.md").is_file():
-            print(f"no project named '{name}' in projects/", file=sys.stderr)
+        if len(argv) != 1:
+            usage_error("--resume takes no name: it continues the run of the folder it is started in "
+                        f"(here: {PROJECT})")
+        if not records_exist():
+            print(f"no harness run in this folder ({PROJECT}): it has no .harness/STATUS.md. "
+                  "Start the runner in the folder the run was started in.", file=sys.stderr)
             sys.exit(2)
-        return None, PROJECTS / name
+        return None, PROJECT
     if first == "--":
         argv = argv[1:]
     elif first.startswith("-"):
@@ -615,7 +677,7 @@ def parse(argv: list[str]) -> tuple[str | None, Path | None]:
 
 
 def main() -> int:
-    global hook, _runlog
+    global hook, _runlog_name
     request, project = parse(sys.argv[1:])
     from_file, problem = read_env_file(ENV_FILE)
     if problem:
@@ -625,12 +687,10 @@ def main() -> int:
     for name in taken:
         os.environ[name] = from_file[name]
     run = Run(request, project)
-    try:
-        LOGS.mkdir(parents=True, exist_ok=True)
-        _runlog = open(LOGS / f"runner-{time.strftime('%Y%m%d-%H%M%S')}-{os.getpid()}.log", "a")
-    except OSError as exc:
-        print(f"cannot write logs to {LOGS}: {exc}", file=sys.stderr)
-        return 2
+    if not lock_folder():
+        print(f"another runner is already working in {PROJECT}", file=sys.stderr)
+        return 3
+    _runlog_name = f"runner-{time.strftime('%Y%m%d-%H%M%S')}-{os.getpid()}.log"
     try:
         spec = importlib.util.spec_from_file_location("harness_hook", HOOK)
         hook = importlib.util.module_from_spec(spec)

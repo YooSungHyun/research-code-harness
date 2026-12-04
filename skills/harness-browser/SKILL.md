@@ -8,8 +8,10 @@ description: How to launch a web application and verify it in a real browser wit
 Looking at code or at an HTTP 200 does not show that a UI works. Open it in a
 browser, do what a user would do, and look at what the browser shows.
 
-Paths starting with `.claude/` are relative to the harness repository root
-(the orchestrator gives you its absolute path).
+The driver is part of this skill: `${CLAUDE_SKILL_DIR}/scripts/browse.py`.
+(If that path does not exist as written, it is
+`skills/harness-browser/scripts/browse.py` under the harness root, whose
+absolute path the orchestrator gives you.)
 
 **The evidence folder** is the one you were given for this check (a reviewer
 gets `.harness/evidence/<ID>/`). Only if you were given none, use
@@ -68,7 +70,7 @@ do not clear cookies, cache or storage, and stay on the application under test.
 ### Otherwise: the bundled Playwright driver
 
 ```bash
-uv run .claude/skills/harness-browser/scripts/browse.py \
+uv run "${CLAUDE_SKILL_DIR}/scripts/browse.py" \
    --out "$EV/<scenario-id>" --script <scenario.json>
 ```
 
@@ -86,7 +88,7 @@ with no display. A scenario is a JSON list of steps, the first one a `goto`:
 ]
 ```
 
-`uv run .claude/skills/harness-browser/scripts/browse.py --help` lists every
+`uv run "${CLAUDE_SKILL_DIR}/scripts/browse.py" --help` lists every
 action with its keys. What they mean, where it is not obvious:
 
 - **Acting on an element** (`click`, `fill`, `type`, `press`, `select`,
