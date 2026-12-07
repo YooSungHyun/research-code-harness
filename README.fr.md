@@ -2,7 +2,7 @@
 
 [English](README.md) | [한국어](README.ko.md) | [简体中文](README.zh.md) | [日本語](README.ja.md) | **Français**
 
-> Une demande d'une ligne, un résultat vérifié. Sans poser de question en chemin.
+> Il répond à votre demande par un résultat, pas par des questions.
 
 `harness` est un plugin pour Claude Code. Décrivez en une ligne un programme à écrire, un sujet à étudier ou une
 fonctionnalité à ajouter à du code existant : il commence par cerner le sens de la demande, se documente, planifie,
