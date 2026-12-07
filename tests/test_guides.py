@@ -160,6 +160,47 @@ class APluginThatWorksInPlace(unittest.TestCase):
         self.assertIn("In a folder without `.harness/` they do nothing", rules)
 
 
+class OnlyWhenItsNameIsTyped(unittest.TestCase):
+    """A run takes minutes and dollars where an ordinary answer takes seconds,
+    and the plugin may be enabled in every project of its user. Before this, a
+    session with the plugin reached for `harness` on a plain feature request,
+    for `reviewer` on "review this", for `harness-browser` on "check this
+    page" and for `scout` on a research question."""
+
+    LIMIT = ("Only for a harness run (a session working a folder that has .harness/, "
+             "started with /harness:harness); never for an ordinary request.")
+
+    def test_the_skills_that_start_or_continue_a_run_cannot_be_chosen_by_the_model(self):
+        for name in ("harness", "harness-resume"):
+            fields = frontmatter(SKILLS / name / "SKILL.md")
+            self.assertEqual(fields.get("disable-model-invocation"), "true", name)
+            self.assertNotIn("when_to_use", fields, f"{name}: nothing invites the model to it")
+            self.assertIn(f"only when typed - /harness:{name}", fields["description"])
+
+    def test_the_parts_of_a_run_are_not_for_ordinary_requests_and_still_work_in_a_run(self):
+        for agent in sorted(AGENTS.glob("*.md")):
+            self.assertTrue(frontmatter(agent)["description"].startswith(self.LIMIT), agent.name)
+        browser = frontmatter(SKILLS / "harness-browser" / "SKILL.md")
+        self.assertTrue(browser["description"].startswith("For a harness run only"))
+        # the reviewer is handed this skill when it starts, and the session of a run
+        # loads it by itself: both need it to stay within the model's reach
+        self.assertNotIn("disable-model-invocation", browser)
+        self.assertIn("harness-browser", frontmatter(AGENTS / "reviewer.md")["skills"])
+
+    def test_a_session_that_is_not_the_runs_is_told_to_leave_it_alone(self):
+        understand = (PHASES / "understand.md").read_text()
+        self.assertIn("that skill runs only when typed, so read it", understand)
+        self.assertIn("the run is not the child's to continue", (PHASES / "tooling.md").read_text())
+
+    def test_the_readme_says_so_where_it_cannot_be_missed(self):
+        readme = (ROOT / "README.md").read_text()
+        self.assertLess(readme.index("**부르지 않으면 돌지 않습니다.**"), readme.index("## 설치"))
+        self.assertIn("## 이름을 쳐야만 돕니다", readme)
+        self.assertLess(readme.index("## 이름을 쳐야만 돕니다"), readme.index("## 사용법"))
+        self.assertIn("**요청 앞에 `/harness:harness`를 붙여야 하네스가 돕니다.**", readme)
+        self.assertNotIn("이름을 붙이는 쪽이 확실합니다", readme)
+
+
 class NobodyIsThereToAsk(unittest.TestCase):
     """A run is started on Friday and read on Monday: no guide may make it wait."""
 

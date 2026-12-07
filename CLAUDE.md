@@ -54,6 +54,16 @@ repository or to the installed copy of the plugin.
   run's `STATUS.md`: the Stop hook would hold it.
 - Skills and agent prompts are instructions for a capable reader: explain the
   reason behind a rule.
+- A run starts only when its name is typed. A run takes minutes and dollars
+  where an ordinary answer takes seconds, and the plugin may be enabled in
+  every project of its user, so no ordinary request may start a run or pull
+  in a part of one: the `harness` and `harness-resume` skills carry
+  `disable-model-invocation: true`, and the descriptions of the four agents
+  and of `harness-browser` begin by limiting them to a harness run. Before
+  this, a plain feature request, a review request, a browser check and a
+  research question each reached for a harness skill or agent. After a
+  change to a description, ask a session what it would reach for
+  (`claude -p ... --plugin-dir .`) with requests like those.
 - Paths inside the plugin are written as `${CLAUDE_SKILL_DIR}` (in a skill)
   or `${CLAUDE_PLUGIN_ROOT}` (in an agent, in `hooks/hooks.json`): the plugin
   is installed somewhere else on every machine, and nothing may assume where.

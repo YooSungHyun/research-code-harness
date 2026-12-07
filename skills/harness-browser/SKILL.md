@@ -1,6 +1,6 @@
 ---
 name: harness-browser
-description: How to launch a web application and verify it in a real browser with evidence - ego-browser when it is installed, a bundled Playwright driver otherwise. Use when a web UI or demo has to be opened, clicked through and screenshotted to confirm it really works.
+description: For a harness run only (the session working a folder that has .harness/, and its reviewer); not for an ordinary request to look at a page. How to launch a web application and verify it in a real browser with evidence - ego-browser when it is installed, a bundled Playwright driver otherwise - when a web UI or demo of the run has to be opened, clicked through and screenshotted to confirm it really works.
 ---
 
 # Verify a web UI in a real browser

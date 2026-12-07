@@ -1,6 +1,6 @@
 ---
 name: track-worker
-description: Carries one of two (or more) alternative tracks of a harness project through its checklist items, in its own git worktree, while the main session works another track in parallel. Use only when an experiment showed a trade-off and the plan has items marked with a track; start one per extra track, together.
+description: Only for a harness run (a session working a folder that has .harness/, started with /harness:harness); never for an ordinary request. Carries one of two (or more) alternative tracks of a harness project through its checklist items, in its own git worktree, while the main session works another track in parallel. Use only when an experiment showed a trade-off and the plan has items marked with a track; start one per extra track, together.
 disallowedTools: Agent
 color: orange
 ---

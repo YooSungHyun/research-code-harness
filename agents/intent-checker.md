@@ -1,6 +1,6 @@
 ---
 name: intent-checker
-description: Guards the meaning of the user's request with a mind that did not do the work. Reads a request independently (one of several readers, each with a different lens) and lays out what it asks, implies, leaves ambiguous, and which concrete cases the result must get right; later checks the plan, and then the finished result, against the request itself. Use at the start of a harness project, after planning, and before reporting.
+description: Only for a harness run (a session working a folder that has .harness/, started with /harness:harness); never for an ordinary request. Guards the meaning of the user's request with a mind that did not do the work. Reads a request independently (one of several readers, each with a different lens) and lays out what it asks, implies, leaves ambiguous, and which concrete cases the result must get right; later checks the plan, and then the finished result, against the request itself. Use at the start of a harness project, after planning, and before reporting.
 disallowedTools: Agent, Edit, NotebookEdit
 color: purple
 ---
