@@ -13,6 +13,9 @@ from _support import (AGENTS, HOOK, PHASES, ROOT, RULES, SKILLS, fenced_blocks, 
                       load_hook, make_project)
 
 PHASE_NAMES = ["understand", "discover", "plan", "build", "verify", "report"]
+README = ROOT / "README.md"                       # what someone who uses the plugin needs, and no more
+DOCS = sorted((ROOT / "docs").glob("*.md"))       # how it works, the runner, what runs cost
+PAGES = [README, *DOCS]
 GUIDES = [SKILLS / "harness" / "SKILL.md", *sorted(PHASES.glob("*.md")),
           SKILLS / "harness-resume" / "SKILL.md", SKILLS / "harness-browser" / "SKILL.md",
           *sorted(AGENTS.glob("*.md")), RULES]
@@ -63,7 +66,7 @@ class Structure(unittest.TestCase):
             self.assertIn("Edit", denied, f"{name} must not be able to edit the work it judges")
 
     def test_files_the_guides_point_to_exist(self):
-        for path in GUIDES + [ROOT / "README.md"]:
+        for path in GUIDES + PAGES:
             for target in re.findall(r"`((?:\.claude|\.claude-plugin|skills|agents|hooks|scripts|tests)/[\w./-]+)`",
                                      path.read_text()):
                 if "<" in target or target.endswith("/"):
@@ -193,12 +196,51 @@ class OnlyWhenItsNameIsTyped(unittest.TestCase):
         self.assertIn("the run is not the child's to continue", (PHASES / "tooling.md").read_text())
 
     def test_the_readme_says_so_where_it_cannot_be_missed(self):
-        readme = (ROOT / "README.md").read_text()
-        self.assertLess(readme.index("**부르지 않으면 돌지 않습니다.**"), readme.index("## 설치"))
+        readme = README.read_text()
+        self.assertLess(readme.index("**부르지 않으면 돌지 않습니다.**"), readme.index("## 빠른 시작"))
+        self.assertIn("요청 앞에 `/harness:harness`를 붙입니다. 붙이지 않으면 하네스는 돌지 않습니다.", readme)
         self.assertIn("## 이름을 쳐야만 돕니다", readme)
         self.assertLess(readme.index("## 이름을 쳐야만 돕니다"), readme.index("## 사용법"))
-        self.assertIn("**요청 앞에 `/harness:harness`를 붙여야 하네스가 돕니다.**", readme)
         self.assertNotIn("이름을 붙이는 쪽이 확실합니다", readme)
+        # how it was checked is kept, with the rest of the detail, outside the README
+        self.assertIn("`disable-model-invocation: true`", (ROOT / "docs" / "how-it-works.md").read_text())
+
+
+class AReadmeForWhoeverUsesIt(unittest.TestCase):
+    """The README had grown to 500 lines: principles, internals, three cost
+    studies, notes for whoever changes the plugin. Its owner asked for what a
+    user has to understand, and nothing else; the rest moved to docs/."""
+
+    def test_the_readme_stays_short_and_starts_with_how_to_begin(self):
+        text = README.read_text()
+        self.assertLessEqual(len(text.splitlines()), 200)
+        headings = [line for line in text.splitlines() if line.startswith("## ")]
+        self.assertEqual(headings[0], "## 빠른 시작")
+        start = text[text.index("## 빠른 시작"):text.index("## 이름을 쳐야만 돕니다")]
+        for step in ("**1. 설치합니다.**", "**2. 일을 시킬 폴더에서 세션을 엽니다.**", "**3. 요청합니다.**"):
+            self.assertIn(step, start)
+        self.assertIn("/harness:harness 할 일 목록에 마감일을 넣을 수 있게 해줘", start)
+
+    def test_what_left_the_readme_is_in_the_docs_and_linked_from_it(self):
+        text = README.read_text()
+        self.assertEqual([p.name for p in DOCS], ["cost.md", "how-it-works.md", "runner.md"])
+        for page in DOCS:
+            self.assertIn(f"(docs/{page.name})", text, f"{page.name} is not linked from the README")
+        for target in re.findall(r"\]\(([^)#]+\.md)\)", text):
+            self.assertTrue((ROOT / target).is_file(), target)
+        for page in DOCS:   # links between the docs are relative to docs/
+            for target in re.findall(r"\]\(([^)#]+\.md)\)", page.read_text()):
+                self.assertTrue((page.parent / target).is_file(), f"{page.name} -> {target}")
+        how, runner, cost = (ROOT / "docs" / n for n in ("how-it-works.md", "runner.md", "cost.md"))
+        for heading in ("## 무엇을 정확하다고 보는가", "## 폴더를 다루는 방식", "## 구성", "## 권한",
+                        "## 플러그인 자체를 고칠 때"):
+            self.assertIn(heading, how.read_text())
+            self.assertNotIn(heading, text)
+        self.assertIn("| `HARNESS_MAX_SESSIONS` |", runner.read_text())
+        self.assertIn("## API 키로 걸기", runner.read_text())
+        self.assertIn("221.68달러", cost.read_text())
+        self.assertNotIn("HARNESS_MAX_SESSIONS", text)
+        self.assertNotIn("221.68", text)
 
 
 class NobodyIsThereToAsk(unittest.TestCase):
@@ -249,7 +291,7 @@ class AuditRegressions(unittest.TestCase):
         self.assertIn("closed without passing", self.text("skills/harness/phases/report.md"))
 
     def test_track_names_are_one_scheme_everywhere(self):
-        for path in GUIDES + [ROOT / "README.md"]:
+        for path in GUIDES + PAGES:
             text = path.read_text()
             self.assertNotIn("track/T", text, f"{path.name} still uses the old track branch names")
             self.assertNotRegex(text, r"worktree add -b harness/", path.name)
@@ -546,7 +588,7 @@ class WhatARunCosts(unittest.TestCase):
         for path in sorted(AGENTS.glob("*.md")):
             self.assertNotIn("effort", frontmatter(path), path.name)
         self.assertIn("HARNESS_EFFORT", self.text("scripts/run.py"))
-        self.assertIn("HARNESS_EFFORT", self.text("README.md"))
+        self.assertIn("HARNESS_EFFORT", self.text("docs/runner.md"))
 
 
 class FormatsMatchTheHook(unittest.TestCase):
@@ -574,8 +616,9 @@ class FormatsMatchTheHook(unittest.TestCase):
         self.assertEqual(ids, ["S1", "S2", "V1", "V2", "V3", "V4"])
         self.assertEqual({mark for mark, _i, _t in items}, {" "})
 
-    def test_checklist_example_in_the_readme_is_read_the_same_way(self):
-        example = next(b for b in fenced_blocks(ROOT / "README.md", "markdown") if "## Checklist" in b)
+    def test_checklist_example_in_the_docs_is_read_the_same_way(self):
+        example = next(b for b in fenced_blocks(ROOT / "docs" / "how-it-works.md", "markdown")
+                       if "## Checklist" in b)
         with tempfile.TemporaryDirectory() as tmp:
             project = make_project(Path(tmp), plan=example)
             items = self.hook.checklist(project)
@@ -601,7 +644,7 @@ class FormatsMatchTheHook(unittest.TestCase):
 
     def test_tooling_guide_examples_are_not_counted_as_installed(self):
         with tempfile.TemporaryDirectory() as tmp:
-            for source in (PHASES / "tooling.md", ROOT / "README.md", PHASES / "report.md"):
+            for source in (PHASES / "tooling.md", PHASES / "report.md", *PAGES):
                 project = make_project(Path(tmp) / source.stem, tooling=source.read_text())
                 self.assertEqual(self.hook.installed_tooling(project), [], source.name)
 
