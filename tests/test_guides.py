@@ -13,9 +13,14 @@ from _support import (AGENTS, HOOK, PHASES, ROOT, RULES, SKILLS, fenced_blocks, 
                       load_hook, make_project)
 
 PHASE_NAMES = ["understand", "discover", "plan", "build", "verify", "report"]
-README = ROOT / "README.md"                       # what someone who uses the plugin needs, and no more
-DOCS = sorted((ROOT / "docs").glob("*.md"))       # how it works, the runner, what runs cost
-PAGES = [README, *DOCS]
+# What someone who uses the plugin needs, and no more, in five languages. GitHub
+# shows README.md, so that one is English; the Korean one is the original.
+LANGUAGES = {"README.md": "English", "README.ko.md": "한국어", "README.zh.md": "简体中文",
+             "README.ja.md": "日本語", "README.fr.md": "Français"}
+READMES = [ROOT / name for name in LANGUAGES]
+README, README_KO = ROOT / "README.md", ROOT / "README.ko.md"
+DOCS = sorted((ROOT / "docs").glob("*.md"))       # how it works, the runner, what runs cost (Korean only)
+PAGES = [*READMES, *DOCS]
 GUIDES = [SKILLS / "harness" / "SKILL.md", *sorted(PHASES.glob("*.md")),
           SKILLS / "harness-resume" / "SKILL.md", SKILLS / "harness-browser" / "SKILL.md",
           *sorted(AGENTS.glob("*.md")), RULES]
@@ -111,9 +116,10 @@ class APluginThatWorksInPlace(unittest.TestCase):
         runner = self.text("scripts/run.py")
         self.assertIn(f'"/{plugin["name"]}:harness-resume take-over"', runner)
         self.assertIn(f'f"/{plugin["name"]}:harness {{self.request}}"', runner)
-        readme = self.text("README.md")
-        self.assertIn(f"/plugin install {plugin['name']}@{market['name']}", readme)
-        self.assertIn(f"/{plugin['name']}:harness-resume", readme)
+        for path in READMES:
+            readme = path.read_text()
+            self.assertIn(f"/plugin install {plugin['name']}@{market['name']}", readme, path.name)
+            self.assertIn(f"/{plugin['name']}:harness-resume", readme, path.name)
 
     def test_nothing_assumes_where_the_plugin_is_installed(self):
         for path in GUIDES:
@@ -196,12 +202,16 @@ class OnlyWhenItsNameIsTyped(unittest.TestCase):
         self.assertIn("the run is not the child's to continue", (PHASES / "tooling.md").read_text())
 
     def test_the_readme_says_so_where_it_cannot_be_missed(self):
-        readme = README.read_text()
+        readme = README_KO.read_text()
         self.assertLess(readme.index("**부르지 않으면 돌지 않습니다.**"), readme.index("## 빠른 시작"))
         self.assertIn("요청 앞에 `/harness:harness`를 붙입니다. 붙이지 않으면 하네스는 돌지 않습니다.", readme)
         self.assertIn("## 이름을 쳐야만 돕니다", readme)
         self.assertLess(readme.index("## 이름을 쳐야만 돕니다"), readme.index("## 사용법"))
         self.assertNotIn("이름을 붙이는 쪽이 확실합니다", readme)
+        english = README.read_text()
+        self.assertLess(english.index("**It does not run unless you call it.**"), english.index("## Quick start"))
+        self.assertIn("Put `/harness:harness` in front of the request. Without it, the harness does not run.", english)
+        self.assertLess(english.index("## It runs only when its name is typed"), english.index("## Usage"))
         # how it was checked is kept, with the rest of the detail, outside the README
         self.assertIn("`disable-model-invocation: true`", (ROOT / "docs" / "how-it-works.md").read_text())
 
@@ -212,22 +222,29 @@ class AReadmeForWhoeverUsesIt(unittest.TestCase):
     user has to understand, and nothing else; the rest moved to docs/."""
 
     def test_the_readme_stays_short_and_starts_with_how_to_begin(self):
-        text = README.read_text()
-        self.assertLessEqual(len(text.splitlines()), 200)
+        for path in READMES:
+            self.assertLessEqual(len(path.read_text().splitlines()), 200, path.name)
+        text = README_KO.read_text()
         headings = [line for line in text.splitlines() if line.startswith("## ")]
         self.assertEqual(headings[0], "## 빠른 시작")
         start = text[text.index("## 빠른 시작"):text.index("## 이름을 쳐야만 돕니다")]
         for step in ("**1. 설치합니다.**", "**2. 일을 시킬 폴더에서 세션을 엽니다.**", "**3. 요청합니다.**"):
             self.assertIn(step, start)
         self.assertIn("/harness:harness 할 일 목록에 마감일을 넣을 수 있게 해줘", start)
+        english = README.read_text()
+        self.assertEqual([line for line in english.splitlines() if line.startswith("## ")][0], "## Quick start")
+        start = english[english.index("## Quick start"):english.index("## It runs only when its name is typed")]
+        for step in ("**1. Install.**", "**2. Open a session in the folder where the work will happen.**", "**3. Ask.**"):
+            self.assertIn(step, start)
 
     def test_what_left_the_readme_is_in_the_docs_and_linked_from_it(self):
-        text = README.read_text()
+        text = README_KO.read_text()
         self.assertEqual([p.name for p in DOCS], ["cost.md", "how-it-works.md", "runner.md"])
-        for page in DOCS:
-            self.assertIn(f"(docs/{page.name})", text, f"{page.name} is not linked from the README")
-        for target in re.findall(r"\]\(([^)#]+\.md)\)", text):
-            self.assertTrue((ROOT / target).is_file(), target)
+        for path in READMES:
+            for page in DOCS:
+                self.assertIn(f"(docs/{page.name})", path.read_text(), f"{page.name} is not linked from {path.name}")
+            for target in re.findall(r"\]\(([^)#]+\.md)\)", path.read_text()):
+                self.assertTrue((ROOT / target).is_file(), f"{path.name} -> {target}")
         for page in DOCS:   # links between the docs are relative to docs/
             for target in re.findall(r"\]\(([^)#]+\.md)\)", page.read_text()):
                 self.assertTrue((page.parent / target).is_file(), f"{page.name} -> {target}")
@@ -241,6 +258,80 @@ class AReadmeForWhoeverUsesIt(unittest.TestCase):
         self.assertIn("221.68달러", cost.read_text())
         self.assertNotIn("HARNESS_MAX_SESSIONS", text)
         self.assertNotIn("221.68", text)
+
+
+class OneReadmeInFiveLanguages(unittest.TestCase):
+    """GitHub shows one README.md to everyone, wherever they are, so the README
+    is five files with links between them. Five files drift: a step added to
+    one and not to the others is a reader left behind. They are held to one
+    skeleton here, and what differs is the language."""
+
+    COMMANDS = ("/plugin marketplace add YooSungHyun/research-code-harness",
+                "/plugin install harness@research-code-harness", "claude --permission-mode auto",
+                "/harness:harness-resume", "/harness:harness ", "git switch <", "git merge harness/<",
+                "git branch -D harness/<", "git stash -u", "scripts/run.sh", "--resume", "/effort",
+                "claude plugin uninstall harness@research-code-harness", "claude plugin marketplace add …",
+                ".harness/REPORT.md", ".git/info/exclude", "CLAUDE.local.md", "docs/how-it-works.md",
+                "docs/runner.md", "docs/cost.md", "`CLAUDE.md`", "tmux new -s harness", "11", "43", "12")
+
+    @staticmethod
+    def skeleton(text: str) -> dict:
+        lines, fenced, shape = text.split("\n"), False, []
+        blocks = quotes = rows = bullets = steps = 0
+        for index, line in enumerate(lines):
+            if line.strip().startswith("```"):
+                blocks += not fenced
+                fenced = not fenced
+                shape.append("code" if fenced else "/code")
+            elif fenced:
+                continue
+            elif line.startswith("#"):
+                shape.append(line.split(" ")[0])
+            elif line.startswith("|"):
+                rows += 1
+            elif line.startswith("- "):
+                bullets += 1
+            elif line.startswith(">") and not lines[index - 1].startswith(">"):
+                quotes += 1
+                shape.append("quote")
+            elif re.match(r"\*\*\d\. ", line):
+                steps += 1
+                shape.append("step")
+        return {"shape": shape, "code blocks": blocks, "quotes": quotes, "table rows": rows,
+                "bullets": bullets, "steps": steps}
+
+    def test_each_one_links_to_the_other_four_in_the_same_order(self):
+        for name, own in LANGUAGES.items():
+            links = [f"**{label}**" if other == name else f"[{label}]({other})"
+                     for other, label in LANGUAGES.items()]
+            lines = (ROOT / name).read_text().split("\n")
+            self.assertEqual(lines[0], "# research-code-harness", name)
+            self.assertEqual(lines[2], " | ".join(links), name)
+        self.assertEqual(list(LANGUAGES)[0], "README.md", "English is the one GitHub shows")
+
+    def test_they_have_one_skeleton(self):
+        main = self.skeleton(README.read_text())
+        self.assertEqual((main["steps"], main["code blocks"]), (3, 8))
+        for path in READMES[1:]:
+            other = self.skeleton(path.read_text())
+            for part in main:
+                self.assertEqual(other[part], main[part], f"{path.name}: {part} differ from README.md")
+
+    def test_they_give_the_same_commands_paths_and_figures(self):
+        english = README.read_text()
+        for path in READMES[1:]:
+            text = path.read_text()
+            for token in self.COMMANDS:
+                self.assertEqual(text.count(token), english.count(token), f"{path.name}: {token!r}")
+            for figure in ("9.27", "27.46", "39.59"):   # a decimal comma where the language writes one
+                self.assertEqual(text.count(figure) + text.count(figure.replace(".", ",")), 1,
+                                 f"{path.name}: {figure}")
+        self.assertEqual(english.count("/harness:harness "), 2)   # the request, with and without the name beside it
+
+    def test_readers_of_the_other_languages_are_told_the_documents_are_korean(self):
+        for name, marker in (("README.md", "(in Korean)"), ("README.zh.md", "（韩文）"),
+                             ("README.ja.md", "（韓国語）"), ("README.fr.md", "(en coréen)")):
+            self.assertEqual((ROOT / name).read_text().count(marker), 3, name)
 
 
 class NobodyIsThereToAsk(unittest.TestCase):

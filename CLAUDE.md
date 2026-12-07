@@ -72,6 +72,12 @@ repository or to the installed copy of the plugin.
 - Check a change to the run by running a small real request through it, and
   read what it cost with `scripts/cost.py`: a change to a guide changes what
   every later run spends.
+- The README is five files: `README.md` in English, which is the one GitHub
+  shows to everyone, and `README.ko.md`, `README.zh.md`, `README.ja.md` and
+  `README.fr.md`. The Korean one is the original. A change goes into all five
+  together, and the tests hold them to one skeleton (headings, steps, code
+  blocks, tables, commands, figures). The documents in `docs/` are Korean only,
+  and the other four READMEs say so beside each link.
 - People who installed the plugin get a change only when `version` in
   `.claude-plugin/plugin.json` changes: raise it with every change that is
   meant to reach them.
