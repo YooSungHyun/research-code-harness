@@ -1,178 +1,179 @@
 # research-code-harness
 
-> 요청 한 줄을 검증된 결과로. 그동안 사람에게 묻지 않습니다.
+**English** | [한국어](README.ko.md) | [简体中文](README.zh.md) | [日本語](README.ja.md) | [Français](README.fr.md)
 
-`harness`는 Claude Code 플러그인입니다. 만들 프로그램, 조사할 주제, 기존 코드에 붙일 기능을 한 줄로 적어 주면
-요청의 뜻부터 따져 보고 조사한 다음 계획을 세워 한 항목씩 만들고 실제로 돌려 확인한 뒤 보고서를 남깁니다.
-금요일에 걸어 두고 월요일에 결과를 보는 쓰임에 맞춰 만들었습니다.
+> A one-line request in, a verified result out. No questions asked along the way.
 
-- 요청을 세 관점에서 따로 읽습니다. 좁게 읽어 당연한 기대를 놓치는 일도, 넓게 읽어 시키지 않은 것을 만드는 일도 줄어듭니다.
-- 만든 세션이 아닌 별도 에이전트가 결과를 직접 돌려 보고 검토합니다. 웹 화면은 실제 브라우저에서 확인합니다.
-- 일은 지금 그 폴더에서 이뤄집니다. 본인 저장소라면 커밋은 전용 브랜치에만 쌓이고 원래 있던 브랜치와 커밋하지 않은 변경은 그대로 남습니다.
+`harness` is a Claude Code plugin. Describe in one line a program to build, a topic to research, or a feature to add
+to existing code. It works out what the request means, investigates, plans, builds one item at a time, runs the
+result for real, and leaves a report. It is made for starting a run on Friday and reading the result on Monday.
 
-**부르지 않으면 돌지 않습니다.** 하네스는 평소 응답보다 훨씬 느리고 비쌉니다. 작은 기능 하나에 12분, 9달러쯤
-듭니다. 그래서 `/harness:harness`라고 이름을 직접 쳤을 때만 시작합니다. 설치해 두어도 평소 질문과 요청은
-평소대로 처리됩니다.
+- The request is read three times, independently, from three angles. That catches both the narrow reading that misses an obvious expectation and the broad one that builds what nobody asked for.
+- An agent that did not do the work runs the result and reviews it. A web UI is checked in a real browser.
+- The work happens in the folder you are in. In your own repository, commits go to a dedicated branch only; the branch you were on and your uncommitted changes stay as they are.
 
-## 빠른 시작
+**It does not run unless you call it.** A harness run is far slower and costlier than an ordinary answer: about
+12 minutes and $9 for one small feature. So it starts only when you type its name, `/harness:harness`. With the
+plugin installed, ordinary questions and requests are still handled the ordinary way.
 
-**1. 설치합니다.** 한 번만 하면 됩니다. Claude Code 세션 안에서 입력합니다.
+## Quick start
+
+**1. Install.** Once is enough. Type this inside a Claude Code session.
 
 ```
 /plugin marketplace add YooSungHyun/research-code-harness
 /plugin install harness@research-code-harness
 ```
 
-**2. 일을 시킬 폴더에서 세션을 엽니다.** 새로 만들 것이면 빈 폴더, 기존 코드에 붙일 것이면 그 저장소입니다.
+**2. Open a session in the folder where the work will happen.** An empty folder for something new; the repository itself for a feature in existing code.
 
 ```bash
 cd my-project
 claude --permission-mode auto
 ```
 
-**3. 요청합니다.** 요청 앞에 `/harness:harness`를 붙입니다. 붙이지 않으면 하네스는 돌지 않습니다.
+**3. Ask.** Put `/harness:harness` in front of the request. Without it, the harness does not run.
 
 ```
-/harness:harness 할 일 목록에 마감일을 넣을 수 있게 해줘
+/harness:harness Add due dates to the to-do list
 ```
 
-이게 전부입니다. 끝나면 그 폴더의 `.harness/REPORT.md`에 보고서가 있습니다.
+That is all. When it finishes, the report is in `.harness/REPORT.md` in that folder.
 
-> **참고:** 권한 모드를 `auto`로 주지 않으면 승인 프롬프트에서 멈춰 기다립니다. 터미널에서 설치하려면 같은
-> 명령을 `claude plugin marketplace add …`, `claude plugin install …`로 씁니다.
+> **Note:** Without `--permission-mode auto`, the session stops at approval prompts and waits. To install from a
+> terminal, use the equivalent `claude plugin marketplace add …` and `claude plugin install …` commands.
 
-## 이름을 쳐야만 돕니다
+## It runs only when its name is typed
 
 ```
-/harness:harness 할 일 목록에 마감일을 넣을 수 있게 해줘     ← 하네스가 맡습니다
-할 일 목록에 마감일을 넣을 수 있게 해줘                      ← 평소처럼 처리됩니다
+/harness:harness Add due dates to the to-do list     ← the harness takes it
+Add due dates to the to-do list                      ← handled as usual
 ```
 
-설치만 해서는 아무것도 돌지 않습니다. 플러그인이 켜져 있어도 Claude가 스스로 하네스를 시작할 수 없게 막아
-두었고 끝나지 않은 실행이 남은 폴더에서 세션을 열어도 알아서 이어 가는 일이 없습니다.
+Installing the plugin runs nothing. Even with it enabled, Claude cannot start the harness on its own, and a session
+opened in a folder with an unfinished run does not pick that run up by itself.
 
-어느 쪽으로 보낼지는 이렇게 가르면 됩니다.
+A rule of thumb for where to send a request:
 
-| 하네스로 | 그냥 요청 |
+| To the harness | Just ask |
 |---|---|
-| 걸어 두고 사람 없이 끝까지 가야 하는 구현·재현·조사 | 질문, 설명, 코드 읽어 주기 |
-| 기존 코드에 충돌 없이 붙이고 검증까지 마쳐야 하는 기능 | 한두 파일의 간단한 수정, 오타 |
-| 여러 뜻으로 읽힐 수 있어 해석부터 따져야 하는 요청 | 보면서 바로바로 방향을 정할 작업 |
-| 독립 검토와 근거까지 갖춘 결과가 필요한 일 | 몇 분이면 끝날 일 |
+| Building, reproducing or researching something that has to run to completion unattended | Questions, explanations, reading code together |
+| A feature that must fit existing code without conflict and be verified | A small change to a file or two, a typo |
+| A request that can be read more than one way and needs its meaning settled first | Work you want to steer as you watch |
+| A result that needs independent review and evidence | Anything that takes only a few minutes |
 
-## 사용법
+## Usage
 
-### 이어 가기와 상태 보기
+### Continue a run, or see where it stands
 
-세션이 끊겼거나 어디까지 됐는지 궁금하면, 같은 폴더에서 세션을 열고 입력합니다.
+If the session was cut off, or you want to know how far it got, open a session in the same folder and type:
 
 ```
 /harness:harness-resume
 ```
 
-실행은 시작한 폴더에 묶여 있습니다. 다른 폴더에서는 이어 갈 수 없고 폴더 하나에는 실행이 하나입니다.
+A run belongs to the folder it was started in. It cannot be continued from another folder, and one folder holds one run.
 
-### 같은 폴더에서 다음 일 시키기
+### More work in the same folder
 
-만든 것에 기능을 더하거나 같은 주제로 다음 실험을 할 때는 같은 폴더에서 다시 요청합니다. 앞에서 알아낸
-명령과 관례, 함정을 그대로 이어받습니다. 폴더가 다르면 아무것도 넘어가지 않습니다.
+To add a feature to what was built, or to run the next experiment on the same subject, ask again in the same folder.
+The working commands, conventions and pitfalls found earlier all carry over. Nothing carries over between folders.
 
-### 며칠 걸어 두기
+### Leave it running for days
 
-세션 하나로 끝나는 일은 위 방법으로 충분합니다. 다만 사용량 한도나 오류로 세션 자체가 죽으면 다시 띄워 줄
-사람이 없으니 오래 걸릴 일은 저장소를 받아 실행 스크립트로 겁니다.
+A job that fits in one session needs nothing more than the above. But if the session itself dies, from a usage limit
+or an error, nobody is there to restart it, so start long jobs with the runner script from a clone of this repository.
 
 ```bash
 git clone https://github.com/YooSungHyun/research-code-harness ~/research-code-harness
 cd my-project
-tmux new -s harness '~/research-code-harness/scripts/run.sh "논문 X의 방법을 구현해서 Y 데이터로 재현해줘"'
+tmux new -s harness '~/research-code-harness/scripts/run.sh "Implement the method of paper X and reproduce it on dataset Y"'
 ```
 
-세션이 죽으면 기다렸다가 기록된 지점에서 새 세션으로 이어 붙이고 끝나면 멈춥니다. 다시 걸 때는 같은 폴더에서
-`--resume`을 붙여 실행합니다. 환경 변수, 종료 코드, API 키로 과금하는 방법은 [걸어두기](docs/runner.md)에 있습니다.
+When a session dies, the runner waits, starts a new session that resumes from the recorded state, and stops when the run is done. To start it again later, run it with `--resume` in the same folder. Environment variables, exit codes and billing to an API key are covered in [The runner](docs/runner.md) (in Korean).
 
-## 내 폴더에 생기는 일
+## What happens in your folder
 
-| 폴더 | 하네스가 하는 일 |
+| Folder | What the harness does |
 |---|---|
-| 비어 있음 | uv 프로젝트와 git 저장소를 만들고 `main`에서 작업합니다 |
-| 커밋이 있는 저장소 | 지금 브랜치에서 `harness/<이름>` 브랜치를 따서 그 자리에서 작업합니다 |
-| 코드는 있는데 저장소가 아님 | 그 자리에서 저장소로 만들고 시작 상태를 첫 커밋으로 남깁니다 |
-| 앞선 실행이 끝난 폴더 | 앞 기록을 보관하고 같은 폴더에서 이어서 작업합니다 |
+| Empty | Creates a uv project and a git repository, and works on `main` |
+| A repository with commits | Creates a branch `harness/<name>` from the current one and works in place |
+| Code that is not a repository | Initializes a repository in place, with the starting state as the first commit |
+| A folder where an earlier run finished | Archives the earlier records and continues in the same folder |
 
-본인 저장소에서는 다음을 지킵니다.
+In your own repository, it follows these rules:
 
-- **있던 브랜치는 그대로 둡니다.** 커밋은 `harness/<이름>`에만 하고 푸시는 사용자 몫으로 남깁니다.
-- **커밋하지 않은 변경은 그대로입니다.** 스테이징도, stash도, 되돌리기도 하지 않습니다.
-- **`.gitignore`는 고치지 않습니다.** 하네스의 파일은 `.git/info/exclude`로 가려 두어 커밋에 섞이지 않게 합니다.
-- **정리한다고 파일을 지우는 일도 없습니다.**
+- **Your branch is left alone.** Commits go to `harness/<name>` only, and pushing is left to you.
+- **Uncommitted changes stay as they are.** They are not staged, stashed or reverted.
+- **`.gitignore` is not edited.** The harness's own files are hidden through `.git/info/exclude`, so they never end up in a commit.
+- **Nothing is deleted to tidy up.**
 
-끝나면 폴더에 이런 것이 남습니다.
+When it finishes, this is what the folder holds:
 
 ```
 my-project/
-├── .harness/            # 기록: 요청 해석, 계획(체크리스트), 검증 근거, 보고서
-├── CLAUDE.local.md      # 이 프로젝트의 맥락. 커밋되지 않습니다 (새 프로젝트에서는 CLAUDE.md)
-└── (작업한 코드)        # 본인 저장소라면 harness/<이름> 브랜치에
+├── .harness/            # records: how the request was read, the plan (a checklist), evidence, the report
+├── CLAUDE.local.md      # this project's context, never committed (CLAUDE.md in a new project)
+└── (the code)           # in your own repository, on the branch harness/<name>
 ```
 
-홈 디렉터리나 파일시스템 루트에서는 시작을 거부합니다. 요청이 다른 곳의 저장소를 가리킬 때처럼 여기에 없는
-경우는 [동작 방식](docs/how-it-works.md)에서 다룹니다.
+It refuses to start in a home directory or at the root of a filesystem. Cases not covered here, such as a request
+that names a repository somewhere else, are in [How it works](docs/how-it-works.md) (in Korean).
 
-## 결과 받기
+## Getting the result
 
-보고서(`.harness/REPORT.md`)에는 무엇이 만들어졌는지, 묻지 않고 정한 것, 요청을 경우별로 충족했는지와 그 근거,
-실행 방법, 실제로 있었던 문제, 직접 하실 일이 차례로 적혀 있습니다.
+The report (`.harness/REPORT.md`) says, in this order: what was built, what was decided without asking, whether each
+case of the request is met and on what evidence, how to run it, the problems that actually occurred, and what is left for you to do.
 
-본인 저장소였다면 폴더가 `harness/<이름>` 브랜치에 그대로 있으니 바로 돌려 보면 됩니다. 가져가거나 버리는
-명령도 보고서가 실제 이름으로 알려 줍니다.
+In your own repository, the folder is left checked out on `harness/<name>`, so you can run the result right away. The report
+also gives the commands for merging the work or discarding it, with the real names filled in.
 
 ```bash
-git switch <원래 브랜치>          # 있던 곳으로
-git merge harness/<이름>          # 결과를 가져오기
-git branch -D harness/<이름>      # 또는: 버리기
+git switch <your branch>          # back to where you were
+git merge harness/<name>          # merge the result
+git branch -D harness/<name>      # or: discard it
 ```
 
-> **참고:** 커밋하지 않고 두었던 변경이 있는 파일을 하네스도 고쳤다면 git이 위 명령을 거부합니다. 그때는
-> 보고서에 `git stash -u`로 잠시 치워 두었다가 되돌리는 순서가 대신 적힙니다.
+> **Note:** If the harness changed a file that also holds uncommitted changes of yours, git refuses these commands.
+> The report then gives a different sequence, which sets your changes aside with `git stash -u` and puts them back.
 
-## 일하는 방식
+## How it works
 
-- **해석부터 합니다.** 에이전트 셋이 서로의 해석을 보지 않고 요청을 읽습니다. 해석이 갈리는 곳이 곧 요청이 애매한 곳입니다.
-- **묻지 않고 정합니다.** 무엇을 왜 그렇게 정했는지는 보고서 앞쪽에 모아 둡니다.
-- **갈리면 실험으로 가립니다.** 장단점이 엇갈려 우열을 가릴 수 없으면 두 안을 모두 완성해 각자 브랜치에 남깁니다.
-- **한 항목씩, 실제로 확인합니다.** 체크리스트의 항목은 확인 명령이 통과해야 체크됩니다. 통과시킬 수 없는 항목은 거짓으로 체크하지 않고 닫아서 보고합니다.
-- **되돌릴 수 없는 일은 하지 않습니다.** 푸시, 배포, 전송, 결제는 준비만 해 두고 "직접 하실 일"에 적습니다.
+- **Meaning first.** Three agents read the request without seeing each other's reading. Where they differ is where the request is ambiguous.
+- **It decides without asking.** What was decided, and why, is collected at the top of the report.
+- **Disagreements are settled by experiment.** When each option has an advantage the other lacks, both are finished, each on its own branch.
+- **One item at a time, checked for real.** A checklist item is ticked only when its check command passes. An item that cannot pass is closed and reported, never ticked falsely.
+- **Nothing that cannot be undone.** Pushing, deploying, sending and paying are prepared and then listed under "Yours to do".
 
-## 시간과 비용
+## Time and cost
 
-실제로 걸어 본 요청들입니다.
+Figures from real runs:
 
-| 요청 | 시간 | 비용 |
+| Request | Time | Cost |
 |---|---|---|
-| 작은 명령줄 도구에 옵션 하나 추가 | 11분 43초 | 9.27달러 |
-| 세 구현의 속도를 재고 이유까지 설명하는 조사 | 1시간 32분 | 27.46달러 |
-| 작은 웹앱에 기능 추가, 완성본 둘 | 1시간 11분 | 39.59달러 |
+| One option added to a small command-line tool | 11 min 43 s | $9.27 |
+| A study timing three implementations and explaining the differences | 1 h 32 min | $27.46 |
+| A feature for a small web app, built as two complete alternatives | 1 h 11 min | $39.59 |
 
-비용의 절반 안팎은 해석과 검토를 맡는 에이전트에 들어갑니다. 줄이려면 세션에서 `/effort`로 노력 수준을 낮춥니다.
-표의 아래 두 건은 플러그인으로 바꾸기 전 구조에서 잰 값입니다. 측정 조건과 내역은 [비용 실측](docs/cost.md)에 있습니다.
+About half the cost goes to the agents that read the request and review the result. To spend less, lower the effort level with `/effort` in the session.
+The last two rows were measured before the harness became a plugin. Conditions and breakdowns are in [Cost measurements](docs/cost.md) (in Korean).
 
-## 요구 사항
+## Requirements
 
 - Claude Code, `git`, `uv`, Python 3
-- 웹 화면 검증에는 Node.js가 필요합니다. Playwright용 Chromium은 처음 쓸 때 자동으로 설치됩니다.
+- Checking a web UI needs Node.js. Chromium for Playwright is installed automatically on first use.
 
-플러그인은 권한 설정을 싣고 오지 않습니다. 무인으로 둘 때 권하는 규칙은 [동작 방식](docs/how-it-works.md)의
-"권한"에 있습니다. 제거는 `claude plugin uninstall harness@research-code-harness`입니다.
+The plugin does not ship permission settings. The rules recommended for unattended runs are in the "권한" (permissions)
+section of [How it works](docs/how-it-works.md). To remove the plugin: `claude plugin uninstall harness@research-code-harness`.
 
-## 문서
+## Documentation
 
-- [동작 방식](docs/how-it-works.md): 요청을 읽고 검증하는 원리, 폴더와 git을 다루는 방식, 구성
-- [걸어두기](docs/runner.md): 실행 스크립트의 환경 변수와 종료 코드, API 키 과금
-- [비용 실측](docs/cost.md): 무엇에 얼마가 들었고 어떻게 줄였는지
+- [How it works](docs/how-it-works.md): how a request is read and verified, how folders and git are handled, the layout of the plugin
+- [The runner](docs/runner.md): environment variables and exit codes of the runner script, billing to an API key
+- [Cost measurements](docs/cost.md): what each part cost, and how the cost was brought down
 
-플러그인 자체를 고치려면 저장소의 `CLAUDE.md`부터 읽으세요.
+These three are in Korean for now. To change the plugin itself, start with `CLAUDE.md` in the repository.
 
-## 라이선스
+## License
 
 MIT
