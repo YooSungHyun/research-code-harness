@@ -201,7 +201,7 @@ thing someone will want to find again, with where it is and what it holds.
 
 ```
 .harness/analysis/choice-input.md - input method: the native date field won; counts per task, what lost and why
-.harness/evidence/V1/output.txt - clean clone of bc460bd: 20 tests pass, 250 page expectations hold
+.harness/evidence/V1-clean-clone/output.txt - clean clone of bc460bd: 20 tests pass, 250 page expectations hold
 server.py:63 do_POST - where a to-do is added; `due` is checked by is_day()
 decision - list order stays as added, no sorting by due date: INTENT.md, Ambiguous 2
 ```

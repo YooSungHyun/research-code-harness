@@ -49,7 +49,7 @@ result is not something a person operates.>
   - check: `<the regression commands and the full test suite>`
 - [ ] V2 Independent review and real use (reviewer)
   - cases: <the cases a user would meet>
-  - check: `.harness/evidence/V2/notes.md` ends with `VERDICT: pass`
+  - check: `.harness/evidence/V2-review/notes.md` ends with `VERDICT: pass`
 - [ ] V3 Every case verified, with evidence
   - check: every row of `.harness/VERIFICATION.md` has evidence and a result
 - [ ] V4 Result checked against the request (intent-checker)
