@@ -9,15 +9,16 @@ import subprocess
 import sys
 from pathlib import Path
 
-sys.dont_write_bytecode = True  # keep __pycache__ out of .claude/hooks
+sys.dont_write_bytecode = True  # keep __pycache__ out of hooks/
 
 ROOT = Path(__file__).resolve().parent.parent
-HOOK = ROOT / ".claude" / "hooks" / "harness_hook.py"
+HOOK = ROOT / "hooks" / "harness_hook.py"
 RUNNER = ROOT / "scripts" / "run.sh"
-BROWSE = ROOT / ".claude" / "skills" / "harness-browser" / "scripts" / "browse.py"
-SKILLS = ROOT / ".claude" / "skills"
-AGENTS = ROOT / ".claude" / "agents"
+BROWSE = ROOT / "skills" / "harness-browser" / "scripts" / "browse.py"
+SKILLS = ROOT / "skills"
+AGENTS = ROOT / "agents"
 PHASES = SKILLS / "harness" / "phases"
+RULES = SKILLS / "harness" / "RULES.md"  # the rules of every run: what CLAUDE.md was before the plugin
 
 
 def load_hook():
@@ -39,9 +40,10 @@ def run_hook(root: Path, event: str, payload, env: dict | None = None):
     return proc.returncode, (json.loads(out) if out else None), proc.stderr
 
 
-def make_project(root: Path, name: str = "demo", status: str | None = None,
+def make_project(root: Path, status: str | None = None,
                  plan: str | None = None, tooling: str | None = None) -> Path:
-    project = root / "projects" / name
+    """The records of a run in `root`: a run lives in the folder it was started in."""
+    project = root
     (project / ".harness").mkdir(parents=True, exist_ok=True)
     if status is not None:
         (project / ".harness" / "STATUS.md").write_text(status)

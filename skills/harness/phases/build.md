@@ -25,8 +25,8 @@ another before this one is ticked and committed.
   documentation of the installed version (`uv pip show <name>`).
 - **Make the smallest change that satisfies the item**, in the style of the
   code around it. Do not refactor, rename or improve things the item does not
-  ask for. A new project takes dependencies with `uv add`. In a copy of the
-  user's repository a dependency is added only when an item calls for one,
+  ask for. A new project takes dependencies with `uv add`. In the user's
+  own repository a dependency is added only when an item calls for one,
   and in the form that repository uses to declare them.
 - **Write tests that would notice if it were wrong**: they call the real code
   and assert on real behaviour, for the cases this item serves, including
@@ -81,7 +81,7 @@ through it; if a check is itself wrong, change it in the plan and note that
 under "Changes".
 
 Record what really went wrong, once understood, in `.harness/ISSUES.md` (the
-format is in the harness `CLAUDE.md`): a run that failed for a real reason, an
+format is in the rules, `RULES.md`, rule 6): a run that failed for a real reason, an
 assumption that was false, an environment problem. Not a typo you fixed in
 passing.
 
@@ -105,10 +105,14 @@ Then commit the work. In a new project:
 git add -A && git commit -q -m "[<ID>] <title>"
 ```
 
-In a copy of the user's repository, stage the files of the item by name
-(`git add <paths>`), never `git add -A`: running their code leaves by-products
-(a lock file, build folders, caches) that are not part of the work and would
-end up in the branch they take back. Write the message in the repository's
+In the user's own repository (worked in place, or a clone of one the
+request named), stage the files of the item by name (`git add <paths>`),
+never `git add -A` and never `git commit -a`: what they had not committed
+when the run started is still in this tree and is not yours to commit, and
+running their code leaves by-products (a lock file, build folders, caches)
+that are not part of the work and would end up in the branch they take
+back. A file that holds a change of theirs as well as yours is committed
+with your part alone (`understand.md`, step 3). Write the message in the repository's
 own style and put nothing of the harness in it, no item id either: these
 commits become the user's history, and `[S3]` points at a plan they do not
 have. If one of its commit hooks rejects the commit, fix what it reports;
@@ -146,18 +150,20 @@ trap), add a line to the Notes in the project's context file.
 
 When the shared items are ticked and committed, and the list goes on with
 items marked `track:`, the tracks are worked side by side. `<branch>` below
-is the project's branch: `main` in a new project, `harness/<name>` in a copy
-of the user's repository.
+is the project's branch: `main` in a new project, `harness/<name>` in the
+user's own repository.
 
 ```bash
-git status --porcelain            # must print nothing: commit the shared work first
+git status --porcelain            # must print nothing of yours: commit the shared work first
 git worktree add -q tracks/T1 -b <branch>-T1
 git worktree add -q tracks/T2 -b <branch>-T2
 ```
 
-(`tracks/` is ignored: it was put into `.gitignore`, or into the copy's
-exclude file, when the project was created.) Write `tracks parted at <commit>`
-under the header of `STATUS.md`.
+(`tracks/` is ignored: it was put into `.gitignore`, or into the
+repository's exclude file, when the run started. In the user's own
+repository, what they had not committed when the run started still shows in
+that status and stays where it is: it is theirs, and it is in no track's
+worktree.) Write `tracks parted at <commit>` under the header of `STATUS.md`.
 
 If `tracks/` already exists, the tracks have parted before and this is a
 session picking the work up: do not add the worktrees again. Look at
@@ -189,8 +195,8 @@ tree and are kept current as always.
   file included: a track's commands and notes go into the copy in its
   worktree and are committed there with its items. What everyone needs to
   know meanwhile goes under the header of `STATUS.md`.
-- The project's records are in `projects/<name>/.harness/`, outside git, and
-  there is one copy of them: a worktree has none. Everyone ticks their own
+- The project's records are in `.harness/` of the project folder, outside
+  git, and there is one copy of them: a worktree has none. Everyone ticks their own
   items in that one `PLAN.md`, re-reading it just before each edit and
   changing only their own lines.
 - An item of one track never changes files of another. If a shared item

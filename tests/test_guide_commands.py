@@ -36,10 +36,11 @@ def branches(repo: Path) -> list[str]:
 
 
 class Scaffold(unittest.TestCase):
+    """A run prepares the folder it was started in: it makes none of its own."""
+
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp(prefix="harness-test-"))
         self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
-        (self.tmp / "projects").mkdir()
 
     @unittest.skipUnless(shutil.which("uv"), "uv not installed")
     def test_new_project_is_a_bare_uv_project_with_its_own_repo(self):
@@ -48,10 +49,12 @@ class Scaffold(unittest.TestCase):
         (self.tmp / "pyproject.toml").write_text('[project]\nname = "outer"\nversion = "0"\n')
         outer_before = (self.tmp / "pyproject.toml").read_text()
         sh("git init -q -b main", self.tmp)
-        sh(block.replace("<name>", "todo-app"), self.tmp)
-        project = self.tmp / "projects" / "todo-app"
+        project = self.tmp / "work" / "todo"       # the folder keeps its name; the run has its own
+        project.mkdir(parents=True)
+        sh(block.replace("<name>", "todo-app"), project)
         self.assertEqual(sorted(p.name for p in project.iterdir()),
                          [".git", ".gitignore", ".python-version", "pyproject.toml"])
+        self.assertIn('name = "todo-app"', (project / "pyproject.toml").read_text())
         # the harness's records and track worktrees never enter the repository
         (project / ".harness").mkdir()
         (project / ".harness" / "PLAN.md").write_text("- [ ] S1 x\n")
@@ -68,6 +71,23 @@ class Scaffold(unittest.TestCase):
         version = sh("uv run python -c 'import sys; print(sys.version_info[:2])'", project).stdout
         self.assertEqual(version.strip(), "(3, 12)")
 
+    @unittest.skipUnless(shutil.which("uv"), "uv not installed")
+    def test_a_new_project_keeps_what_was_already_in_the_folder(self):
+        # The folder is the user's, even when nothing in it is code: an ignore
+        # file of theirs is added to, not replaced, and a repository they had
+        # made (without a commit yet) is used, not made again.
+        project = self.tmp / "notes"
+        project.mkdir()
+        sh("git init -q -b trunk", project)
+        (project / ".gitignore").write_text("secret.txt\n")
+        (project / "idea.md").write_text("what I want\n")
+        sh(block_with(PHASES / "understand.md", "uv init --bare").replace("<name>", "idea-tool"), project)
+        ignored = (project / ".gitignore").read_text().splitlines()
+        self.assertEqual(ignored[0], "secret.txt")
+        self.assertIn(".harness/", ignored)
+        self.assertEqual((project / "idea.md").read_text(), "what I want\n")
+        self.assertEqual(sh("git symbolic-ref --short HEAD", project).stdout.strip(), "trunk")
+
     def _their_repo(self) -> Path:
         repo = self.tmp / "theirs"
         repo.mkdir()
@@ -83,12 +103,104 @@ class Scaffold(unittest.TestCase):
                 (repo / ".git" / "info" / "exclude").read_text(),
                 sh("git rev-parse HEAD", repo).stdout)
 
-    def test_existing_repository_is_cloned_and_never_written_to(self):
+    def test_their_repository_is_worked_in_place_on_a_branch_of_its_own(self):
+        repo = self.tmp / "theirs"
+        repo.mkdir()
+        sh("git init -q -b develop && echo code > app.py && echo keep > .gitignore && git add -A && "
+           "git commit -q -m base", repo)
+        (repo / "app.py").write_text("code\nhalf an idea of theirs\n")   # changed, not committed
+        (repo / "wip.txt").write_text("uncommitted\n")                  # new, not committed
+        base = sh("git rev-parse HEAD", repo).stdout
+        block = block_with(PHASES / "understand.md", "git rev-parse --abbrev-ref HEAD")
+        out = sh(block.replace("<name>", "feat"), repo).stdout
+        # the commands show what is theirs and where they were, before anything moves
+        self.assertIn(" M app.py", out)
+        self.assertIn("?? wip.txt", out)
+        self.assertIn("develop", out.split())
+        self.assertEqual(sh("git rev-parse --abbrev-ref HEAD", repo).stdout.strip(), "harness/feat")
+        # what they had not committed is still there, exactly as they left it
+        self.assertEqual((repo / "app.py").read_text(), "code\nhalf an idea of theirs\n")
+        self.assertEqual((repo / "wip.txt").read_text(), "uncommitted\n")
+        # the harness's own files are invisible to git, and their ignore file is not touched
+        (repo / ".harness").mkdir()
+        (repo / ".harness" / "STATUS.md").write_text("status: running\n")
+        (repo / "CLAUDE.local.md").write_text("context\n")
+        (repo / ".venv").mkdir()
+        (repo / ".venv" / "pyvenv.cfg").write_text("x")
+        self.assertEqual(sh("git status --porcelain", repo).stdout, " M app.py\n?? wip.txt\n")
+        self.assertEqual((repo / ".gitignore").read_text(), "keep\n")
+        # an item's commit, staged by name as the build guide says, takes neither of their files
+        (repo / "feature.py").write_text("new\n")
+        sh("git add feature.py && git commit -q -m 'add the feature'", repo)
+        self.assertEqual(sh("git show --stat --format= HEAD", repo).stdout.split()[0], "feature.py")
+        self.assertEqual(sh("git status --porcelain", repo).stdout, " M app.py\n?? wip.txt\n")
+        self.assertIn("never `git add -A` and never `git commit -a`", (PHASES / "build.md").read_text())
+        # the branch they were on has not moved, and the report's commands take them back and the work in
+        self.assertEqual(sh("git rev-parse develop", repo).stdout, base)
+        take = block_with(PHASES / "report.md", "git switch <the branch they were on>     # back")
+        back, merge, drop = [line.split("#")[0].strip() for line in take.splitlines()]
+        sh(back.replace("<the branch they were on>", "develop"), repo)
+        self.assertEqual((repo / "app.py").read_text(), "code\nhalf an idea of theirs\n")
+        self.assertFalse((repo / "feature.py").exists())
+        sh(merge.replace("<name>", "feat"), repo)
+        self.assertEqual((repo / "feature.py").read_text(), "new\n")
+        sh(drop.replace("<name>", "feat"), repo)
+        self.assertEqual(branches(repo), ["develop"])
+
+    def test_work_on_a_file_they_were_changing_takes_only_its_own_part_and_can_be_taken_back(self):
+        # A real run added a line to a README that held an uncommitted line of
+        # the user's. It committed only its own line; its report then gave a
+        # plain `git switch`, which git refuses in exactly this case.
+        repo = self.tmp / "theirs"
+        repo.mkdir()
+        lines = [f"line {n}" for n in range(1, 13)]
+        (repo / "notes.md").write_text("\n".join(lines) + "\n")
+        sh("git init -q -b develop && git add -A && git commit -q -m base", repo)
+        theirs = "\n".join(lines + ["a thought of theirs"]) + "\n"
+        (repo / "notes.md").write_text(theirs)                               # changed, not committed
+        (repo / "wip.txt").write_text("uncommitted\n")
+        sh(block_with(PHASES / "understand.md", "git rev-parse --abbrev-ref HEAD").replace("<name>", "feat"), repo)
+        # the item changes the same file, at the other end
+        both = "\n".join(["the run's line"] + lines + ["a thought of theirs"]) + "\n"
+        (repo / "notes.md").write_text(both)
+        patch = sh("git diff -- notes.md", repo).stdout
+        head, *hunks = re.split(r"(?m)^(?=@@ )", patch)
+        self.assertEqual(len(hunks), 2, "the two changes are apart, so git shows them as two hunks")
+        (self.tmp / "mine.patch").write_text(head + hunks[0])               # only the run's hunk
+        self.assertIn("`git apply --cached`", (PHASES / "understand.md").read_text())
+        sh(f"git apply --cached {self.tmp / 'mine.patch'} && git commit -q -m 'add a line'", repo)
+        self.assertNotIn("a thought of theirs", sh("git show HEAD:notes.md", repo).stdout)
+        self.assertEqual((repo / "notes.md").read_text(), both)
+        self.assertEqual(sh("git status --porcelain", repo).stdout, " M notes.md\n?? wip.txt\n")
+        # the plain commands of the report do not work here, which is why it has others for this case
+        plain = block_with(PHASES / "report.md", "git switch <the branch they were on>     # back")
+        refused = sh(plain.splitlines()[0].split("#")[0].replace("<the branch they were on>", "develop"),
+                     repo, check=False)
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertEqual(sh("git rev-parse --abbrev-ref HEAD", repo).stdout.strip(), "harness/feat")
+        # and the report guide has them tried in a copy first, so that what is written down works
+        copy_block = block_with(PHASES / "report.md", 'cp -a . "$tmp/take"')
+        out = sh(copy_block + " && git status --porcelain && pwd", repo).stdout
+        copy = Path(out.split()[-1])
+        self.addCleanup(shutil.rmtree, copy.parent, ignore_errors=True)
+        self.assertIn(" M notes.md", out)
+        take = block_with(PHASES / "report.md", "git stash -u")
+        commands = " && ".join(line.split("#")[0].strip() for line in take.splitlines())
+        for folder in (copy, repo):                                          # in the copy, then for real
+            sh(commands.replace("<the branch they were on>", "develop").replace("<name>", "feat"), folder)
+            self.assertEqual(sh("git rev-parse --abbrev-ref HEAD", folder).stdout.strip(), "develop")
+            self.assertEqual((folder / "notes.md").read_text(), both)        # the work and their thought
+            self.assertEqual(sh("git show HEAD:notes.md", folder).stdout, "\n".join(["the run's line"] + lines) + "\n")
+            self.assertEqual(sh("git status --porcelain", folder).stdout, " M notes.md\n?? wip.txt\n")
+            self.assertEqual(sh("git stash list", folder).stdout, "")
+
+    def test_a_repository_named_in_the_request_is_cloned_here_and_never_written_to(self):
         repo = self._their_repo()
         before = self._snapshot(repo)
-        block = block_with(PHASES / "understand.md", "switch -q -c harness/")
-        sh(block.replace("<path or url>", str(repo)).replace("<name>", "feat"), self.tmp)
-        project = self.tmp / "projects" / "feat"
+        block = block_with(PHASES / "understand.md", "git clone -q <path or url> .")
+        project = self.tmp / "empty"
+        project.mkdir()
+        sh(block.replace("<path or url>", str(repo)).replace("<name>", "feat"), project)
         (project / ".harness").mkdir()
         (project / ".harness" / "STATUS.md").write_text("status: running\n")
         (project / "CLAUDE.local.md").write_text("context\n")
@@ -97,12 +209,10 @@ class Scaffold(unittest.TestCase):
         (project / ".venv").mkdir()
         (project / ".venv" / "pyvenv.cfg").write_text("x")
         self.assertEqual(sh("git status --porcelain", project).stdout, "",
-                         "the harness's records show up as changes in the copy")
+                         "the harness's records show up as changes in the clone")
         self.assertEqual(sh("git rev-parse --abbrev-ref HEAD", project).stdout.strip(), "harness/feat")
         self.assertFalse((project / "wip.txt").exists())
-        # the harness's own repository is not where the exclude lines went
-        self.assertFalse((self.tmp / ".git").exists())
-        # work in the copy, tracks included, leaves their repository exactly as it was
+        # work in the clone, tracks included, leaves their repository exactly as it was
         setup = block_with(PHASES / "build.md", "git worktree add -q tracks/T1")
         sh("echo feature >> app.py && git add app.py && git commit -q -m feature", project)
         sh("rm -rf tracks && " + setup.replace("<branch>", "harness/feat"), project)
@@ -146,13 +256,13 @@ class Scaffold(unittest.TestCase):
         self.assertEqual(self._git_bookkeeping(repo), before)
         # the way the guide gives to see an uncommitted change, from outside
         compare = re.search(r"`(git diff --no-index [^`]+)`", guide.read_text()).group(1)
-        copy = self.tmp / "projects" / "feat"
+        copy = self.tmp / "clone"
         sh(f"git clone -q {repo} {copy}", self.tmp)
         (repo / "app.py").write_text("code\nchanged by them\n")
         self._make_git_want_to_refresh(repo)
         before = self._git_bookkeeping(repo)
-        shown = sh(compare.replace("projects/<name>", str(copy)).replace("<their repository>", str(repo))
-                   .replace("<file>", "app.py"), self.tmp, check=False)
+        shown = sh(compare.replace("<their repository>", str(repo)).replace("<file>", "app.py"),
+                   copy, check=False)             # run from the clone, as the guide's paths are
         self.assertIn("+changed by them", shown.stdout)
         self.assertEqual(self._git_bookkeeping(repo), before)
         # which is why the guide does not offer `git diff` there, with or without the option
@@ -163,7 +273,7 @@ class Scaffold(unittest.TestCase):
     def test_what_still_runs_from_the_project_folder_is_listed(self):
         # An agent left a server running after it returned. The report guide's
         # listing finds what runs from inside the folder, and nothing else.
-        project = self.tmp / "projects" / "feat"
+        project = self.tmp / "feat"
         (project / "demo").mkdir(parents=True)
         inside = subprocess.Popen(["sleep", "60"], cwd=project / "demo")
         outside = subprocess.Popen(["sleep", "60"], cwd=self.tmp)
@@ -184,18 +294,18 @@ class Scaffold(unittest.TestCase):
         self.assertIn("app.py", out)
         self.assertNotIn("forgotten.py", out)
 
-    def test_a_folder_that_is_not_a_repository_becomes_one_in_the_copy(self):
+    def test_code_that_is_not_a_repository_becomes_one_where_it_is(self):
         folder = self.tmp / "loose"
         folder.mkdir()
         (folder / "script.py").write_text("print('hi')\n")
-        block = block_with(PHASES / "understand.md", "cp -a <folder>")
-        sh(block.replace("<folder>", str(folder)).replace("<name>", "loose-feat"), self.tmp)
-        project = self.tmp / "projects" / "loose-feat"
-        self.assertEqual(sh("git log --oneline", project).stdout.count("\n"), 1)
-        (project / ".harness").mkdir()
-        (project / ".harness" / "x").write_text("x")
-        self.assertEqual(sh("git status --porcelain", project).stdout, "")
-        self.assertEqual(sorted(p.name for p in folder.iterdir()), ["script.py"])
+        (folder / ".harness").mkdir()           # the records are there before the first commit
+        (folder / ".harness" / "x").write_text("x")
+        block = block_with(PHASES / "understand.md", '"chore: starting point"')
+        sh(block, folder)
+        self.assertEqual(sh("git log --oneline", folder).stdout.count("\n"), 1)
+        self.assertEqual(sh("git ls-files", folder).stdout.split(), ["script.py"])
+        self.assertEqual(sh("git status --porcelain", folder).stdout, "")
+        self.assertEqual(sorted(p.name for p in folder.iterdir()), [".git", ".harness", "script.py"])
 
 
 class Tracks(unittest.TestCase):

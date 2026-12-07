@@ -1,0 +1,26 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "f=\"${CLAUDE_PLUGIN_ROOT}/hooks/harness_hook.py\"; [ -f \"$f\" ] || exit 0; exec python3 -B \"$f\" session-start",
+            "timeout": 20
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "f=\"${CLAUDE_PLUGIN_ROOT}/hooks/harness_hook.py\"; [ -f \"$f\" ] || exit 0; exec python3 -B \"$f\" stop",
+            "timeout": 30
+          }
+        ]
+      }
+    ]
+  }
+}

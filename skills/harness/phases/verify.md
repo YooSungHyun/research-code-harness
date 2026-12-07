@@ -81,7 +81,7 @@ language of the request:
 
 Then put the recommended track on the project's branch, which is still where
 the tracks started, and take the worktrees away. Run this from the project
-folder (`<branch>` is `main`, or `harness/<name>` in a copy of the user's
+folder (`<branch>` is `main`, or `harness/<name>` in the user's own
 repository):
 
 ```bash
@@ -90,6 +90,11 @@ git worktree remove --force tracks/T1
 git worktree remove --force tracks/T2
 rmdir tracks
 ```
+
+If git refuses the fast-forward because it would overwrite a file the user
+had left uncommitted, do not force it and do not touch their file: leave
+`<branch>` where it is, take the worktrees away, and say in `TRACKS.md` and
+in the report that the recommended result is on `<branch>-T1`.
 
 Every track stays whole on its own branch (`<branch>-T1`, `<branch>-T2`),
 finished and verified, so the user can keep either. The worktrees go because

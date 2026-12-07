@@ -164,7 +164,7 @@ Two finished alternatives, of which the user keeps one. The list has four
 parts:
 
 1. **Shared items**, with no `track` key, done on the project's branch
-   (`main` in a new project, `harness/<name>` in a copy of the user's
+   (`main` in a new project, `harness/<name>` in the user's own
    repository). Everything both alternatives need belongs here.
 2. **Each track's work items**, marked `track: T1`, `track: T2`. They are
    worked in parallel, each on its own branch `<project's branch>-<id>` (for

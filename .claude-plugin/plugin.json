@@ -1,0 +1,13 @@
+{
+  "name": "harness",
+  "version": "0.1.0",
+  "description": "Takes a request (software to build, a research question, a feature for existing code) and carries it to a verified result without supervision, in the folder the session was started in: several readings of the request, a checklist worked one item at a time, independent review, a report.",
+  "author": {
+    "name": "YooSungHyun",
+    "url": "https://github.com/YooSungHyun"
+  },
+  "homepage": "https://github.com/YooSungHyun/research-code-harness",
+  "repository": "https://github.com/YooSungHyun/research-code-harness",
+  "license": "MIT",
+  "keywords": ["harness", "autonomous", "unattended", "research", "verification", "checklist"]
+}

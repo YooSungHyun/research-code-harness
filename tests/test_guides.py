@@ -9,13 +9,13 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from _support import (AGENTS, HOOK, PHASES, ROOT, SKILLS, fenced_blocks, frontmatter,
+from _support import (AGENTS, HOOK, PHASES, ROOT, RULES, SKILLS, fenced_blocks, frontmatter,
                       load_hook, make_project)
 
 PHASE_NAMES = ["understand", "discover", "plan", "build", "verify", "report"]
 GUIDES = [SKILLS / "harness" / "SKILL.md", *sorted(PHASES.glob("*.md")),
           SKILLS / "harness-resume" / "SKILL.md", SKILLS / "harness-browser" / "SKILL.md",
-          *sorted(AGENTS.glob("*.md")), ROOT / "CLAUDE.md"]
+          *sorted(AGENTS.glob("*.md")), RULES]
 
 
 class Structure(unittest.TestCase):
@@ -64,24 +64,100 @@ class Structure(unittest.TestCase):
 
     def test_files_the_guides_point_to_exist(self):
         for path in GUIDES + [ROOT / "README.md"]:
-            for target in re.findall(r"`((?:\.claude|scripts|tests)/[\w./-]+)`", path.read_text()):
+            for target in re.findall(r"`((?:\.claude|\.claude-plugin|skills|agents|hooks|scripts|tests)/[\w./-]+)`",
+                                     path.read_text()):
                 if "<" in target or target.endswith("/"):
                     continue
                 self.assertTrue((ROOT / target).exists(), f"{path.name} points to missing {target}")
 
-    def test_settings_register_the_hook_that_exists(self):
-        settings = json.loads((ROOT / ".claude" / "settings.json").read_text())
+    def test_the_plugin_registers_the_hook_that_exists(self):
+        registered = json.loads((ROOT / "hooks" / "hooks.json").read_text())
         for event, argument in (("Stop", "stop"), ("SessionStart", "session-start")):
-            commands = [h["command"] for group in settings["hooks"][event] for h in group["hooks"]]
+            commands = [h["command"] for group in registered["hooks"][event] for h in group["hooks"]]
             self.assertEqual(len(commands), 1, event)
-            self.assertIn(".claude/hooks/harness_hook.py", commands[0])
+            # wherever the plugin is installed, and never from the folder a run works in
+            self.assertIn('"${CLAUDE_PLUGIN_ROOT}/hooks/harness_hook.py"', commands[0])
+            self.assertNotIn("CLAUDE_PROJECT_DIR", commands[0])
             self.assertTrue(commands[0].rstrip().endswith(argument), commands[0])
         self.assertTrue(HOOK.is_file())
+        settings = json.loads((ROOT / ".claude" / "settings.json").read_text())
+        self.assertNotIn("hooks", settings, "registered twice, the hook would run twice where the "
+                                             "plugin is enabled in this repository")
         for rule in sum((settings["permissions"][k] for k in ("allow", "ask", "deny")), []):
             self.assertRegex(rule, r"^[A-Za-z]+(\(.+\))?$")
         self.assertIn("Bash(git push *)", settings["permissions"]["ask"])
         # nobody answers a prompt in an unattended run, and a run never needs sudo
         self.assertIn("Bash(sudo *)", settings["permissions"]["deny"])
+
+
+class APluginThatWorksInPlace(unittest.TestCase):
+    """The harness is installed as a plugin, somewhere else on every machine,
+    and a run works in the folder its session was started in."""
+
+    def text(self, *parts: str) -> str:
+        return (ROOT.joinpath(*parts)).read_text()
+
+    def test_the_manifests_name_one_plugin_and_everything_uses_that_name(self):
+        plugin = json.loads(self.text(".claude-plugin/plugin.json"))
+        market = json.loads(self.text(".claude-plugin/marketplace.json"))
+        self.assertEqual(plugin["name"], "harness")
+        self.assertRegex(plugin["version"], r"^\d+\.\d+\.\d+$")
+        self.assertEqual([(entry["name"], entry["source"]) for entry in market["plugins"]], [("harness", "./")])
+        # a plugin's skills are called by its name: what the hook and the runner send must match
+        self.assertEqual(load_hook().RESUME, f"/{plugin['name']}:harness-resume")
+        runner = self.text("scripts/run.py")
+        self.assertIn(f'"/{plugin["name"]}:harness-resume take-over"', runner)
+        self.assertIn(f'f"/{plugin["name"]}:harness {{self.request}}"', runner)
+        readme = self.text("README.md")
+        self.assertIn(f"/plugin install {plugin['name']}@{market['name']}", readme)
+        self.assertIn(f"/{plugin['name']}:harness-resume", readme)
+
+    def test_nothing_assumes_where_the_plugin_is_installed(self):
+        for path in GUIDES:
+            text, where = path.read_text(), str(path.relative_to(ROOT))
+            self.assertNotIn(".claude/skills", text, where)
+            self.assertNotIn(".claude/agents", text, where)
+            self.assertNotIn(".claude/hooks", text, where)
+            self.assertNotIn("projects/", text, where)
+            self.assertNotIn("CLAUDE_PROJECT_DIR", text, where)
+        # a skill names its own files by its folder, an agent by the plugin's root
+        self.assertIn("`${CLAUDE_SKILL_DIR}/RULES.md`", self.text("skills/harness/SKILL.md"))
+        self.assertIn("${CLAUDE_SKILL_DIR}/../harness/RULES.md", self.text("skills/harness-resume/SKILL.md"))
+        self.assertIn('"${CLAUDE_SKILL_DIR}/scripts/browse.py"', self.text("skills/harness-browser/SKILL.md"))
+        for agent in sorted(AGENTS.glob("*.md")):
+            self.assertIn("read `${CLAUDE_PLUGIN_ROOT}/skills/harness/RULES.md`", agent.read_text(), agent.name)
+
+    def test_the_rules_reach_every_session_without_a_claude_md(self):
+        # A plugin's CLAUDE.md is not loaded into the sessions that use it, so
+        # the rules are a file the skill reads first and every agent is sent to.
+        self.assertTrue(RULES.is_file())
+        self.assertIn("A plugin has no `CLAUDE.md` that\nloads by itself", RULES.read_text())
+        skill = self.text("skills/harness/SKILL.md")
+        self.assertLess(skill.index("${CLAUDE_SKILL_DIR}/RULES.md"), skill.index("## What \"accurate\" means here"))
+        self.assertNotIn("**7. Stay inside the project folder.**", self.text("CLAUDE.md"),
+                         "the rules of a run are back in a file no run reads")
+        self.assertIn("skills/harness/RULES.md", self.text("CLAUDE.md"))
+
+    def test_a_run_works_in_the_folder_it_was_started_in_and_leaves_what_is_the_users(self):
+        skill = self.text("skills/harness/SKILL.md")
+        self.assertIn("the **project folder**: the folder this\nsession was started in", skill)
+        self.assertIn("this folder cannot hold the run", skill)
+        rules = RULES.read_text()
+        self.assertIn("the branch they were on is\nnot committed to, moved or deleted", rules)
+        self.assertIn("what they had not committed is not\nstaged, stashed or reverted", rules)
+        understand = self.text("skills/harness/phases/understand.md")
+        for case in ("- **The user's own repository**", "- **Code that is not a git repository**",
+                     "- **A repository the request names that is somewhere else**",
+                     "- **Another request, while an earlier run here was never finished**",
+                     "A run is not started in a home directory"):
+            self.assertIn(case, understand)
+        self.assertIn("without\ntouching their `.gitignore`", understand)
+        self.assertIn("If they already keep a `CLAUDE.local.md`, that is theirs", understand)
+        report = self.text("skills/harness/phases/report.md")
+        self.assertIn("the\n  branch they were on has not been changed", report)
+        self.assertIn("Leave the folder on\n`harness/<name>`", report)
+        self.assertIn("do not force it and do not touch their file", self.text("skills/harness/phases/verify.md"))
+        self.assertIn("In a folder without `.harness/` they do nothing", rules)
 
 
 class NobodyIsThereToAsk(unittest.TestCase):
@@ -121,7 +197,7 @@ class AuditRegressions(unittest.TestCase):
         return (ROOT.joinpath(*parts)).read_text()
 
     def test_an_item_that_cannot_pass_has_a_way_to_end(self):
-        plan, verify, build = (self.text(".claude/skills/harness/phases", f"{n}.md")
+        plan, verify, build = (self.text("skills/harness/phases", f"{n}.md")
                                for n in ("plan", "verify", "build"))
         self.assertIn("- [-] <ID> <title>", plan)
         self.assertIn("  - closed: <YYYY-MM-DD>", plan)
@@ -129,7 +205,7 @@ class AuditRegressions(unittest.TestCase):
         self.assertIn("has failed five times", verify)       # a review cannot repeat forever
         self.assertIn("It asks for more than the request", verify)
         self.assertIn("`- [-]`", build)
-        self.assertIn("closed without passing", self.text(".claude/skills/harness/phases/report.md"))
+        self.assertIn("closed without passing", self.text("skills/harness/phases/report.md"))
 
     def test_track_names_are_one_scheme_everywhere(self):
         for path in GUIDES + [ROOT / "README.md"]:
@@ -141,41 +217,41 @@ class AuditRegressions(unittest.TestCase):
                 "<project's branch>-T", "<branch>-T"), name)
 
     def test_tracks_get_their_own_verification_and_a_tree_to_review(self):
-        self.assertIn("Each track's verification items", self.text(".claude/skills/harness/phases/plan.md"))
-        self.assertIn("the tree to review", self.text(".claude/skills/harness/phases/verify.md"))
-        self.assertIn("the tree to review", self.text(".claude/agents/reviewer.md"))
-        worker = self.text(".claude/agents/track-worker.md")
+        self.assertIn("Each track's verification items", self.text("skills/harness/phases/plan.md"))
+        self.assertIn("the tree to review", self.text("skills/harness/phases/verify.md"))
+        self.assertIn("the tree to review", self.text("agents/reviewer.md"))
+        worker = self.text("agents/track-worker.md")
         self.assertIn("Do not add, remove or reorder items", worker)
         self.assertIn("steps 2\nto 5", worker)
 
     def test_research_hypotheses_are_not_settled_by_a_throwaway_test(self):
-        discover = self.text(".claude/skills/harness/phases/discover.md")
+        discover = self.text("skills/harness/phases/discover.md")
         self.assertIn("are not open choices", discover)
         self.assertIn(".harness/analysis/choice-<name>/", discover)
         self.assertNotIn("outside the project in a temporary directory", discover)
-        self.assertIn(".harness/analysis/choice-<name>/", self.text(".claude/agents/scout.md"))
-        plan = self.text(".claude/skills/harness/phases/plan.md")
+        self.assertIn(".harness/analysis/choice-<name>/", self.text("agents/scout.md"))
+        plan = self.text("skills/harness/phases/plan.md")
         self.assertIn("The deliverable of a research project is a document", plan)
         self.assertIn("It does not run the experiment again", plan)
 
     def test_long_experiments_survive_the_session(self):
-        build = self.text(".claude/skills/harness/phases/build.md")
+        build = self.text("skills/harness/phases/build.md")
         self.assertIn("skip units whose file already exists", build)
         self.assertIn("run_in_background", build)
-        self.assertIn("continues from the results already", self.text(".claude/skills/harness-resume/SKILL.md"))
+        self.assertIn("continues from the results already", self.text("skills/harness-resume/SKILL.md"))
 
     def test_existing_code_is_not_taken_over_by_the_harness_habits(self):
-        understand = self.text(".claude/skills/harness/phases/understand.md")
+        understand = self.text("skills/harness/phases/understand.md")
         self.assertIn("The environment of existing code", understand)
         self.assertIn("inventory", understand)
-        build = self.text(".claude/skills/harness/phases/build.md")
+        build = self.text("skills/harness/phases/build.md")
         self.assertIn("never `git add -A`", build)
         self.assertIn("Existing code with no test on the paths you will touch",
-                      self.text(".claude/skills/harness/phases/plan.md"))
-        self.assertIn("how to take it", self.text(".claude/skills/harness/phases/report.md"))
+                      self.text("skills/harness/phases/plan.md"))
+        self.assertIn("how to take it", self.text("skills/harness/phases/report.md"))
 
     def test_the_child_session_cannot_start_a_project_of_its_own(self):
-        tooling = self.text(".claude/skills/harness/phases/tooling.md")
+        tooling = self.text("skills/harness/phases/tooling.md")
         child = next(b for b in fenced_blocks(PHASES / "tooling.md", "bash") if "claude -p" in b)
         self.assertIn("Do not invoke the harness skill", child)
         for variable in ("CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_ENTRYPOINT",
@@ -184,19 +260,19 @@ class AuditRegressions(unittest.TestCase):
         self.assertIn("CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0", child)
         self.assertIn("run_in_background", tooling)
         self.assertIn("remove it as soon as the child returns", tooling)
-        self.assertIn("never invokes `harness` itself", self.text("CLAUDE.md"))
+        self.assertIn("never invokes `harness` itself", self.text("skills/harness/RULES.md"))
 
     def test_checkers_do_not_push_a_small_request_outward(self):
-        checker = self.text(".claude/agents/intent-checker.md")
+        checker = self.text("agents/intent-checker.md")
         self.assertNotIn("Worth asking the user", checker)
         self.assertIn('"Not asked"', checker)
         self.assertIn("before you open anything in\nthe project folder", checker)
-        self.assertIn('"Not asked"', self.text(".claude/agents/reviewer.md"))
-        self.assertIn("set aside", self.text(".claude/skills/harness/phases/understand.md"))
+        self.assertIn('"Not asked"', self.text("agents/reviewer.md"))
+        self.assertIn("set aside", self.text("skills/harness/phases/understand.md"))
 
     def test_the_report_names_the_browser_that_ran_the_demo(self):
-        self.assertIn("name the browser that ran it", self.text(".claude/skills/harness/phases/report.md"))
-        self.assertIn("which browser\n  ran the demo", self.text(".claude/agents/reviewer.md"))
+        self.assertIn("name the browser that ran it", self.text("skills/harness/phases/report.md"))
+        self.assertIn("which browser\n  ran the demo", self.text("agents/reviewer.md"))
 
 
 class PilotRegressions(unittest.TestCase):
@@ -209,8 +285,8 @@ class PilotRegressions(unittest.TestCase):
         # A finished project added two lessons of five and four lines to the
         # file every session reads; a later one, two lines of 115 characters.
         # Each had to be reworked by hand, so runs no longer write there.
-        text = self.text("CLAUDE.md")
-        section = text[text.index("## Lessons"):text.index("## Changing the harness itself")]
+        text = self.text("skills/harness/RULES.md")
+        section = text[text.index("## Lessons"):]  # the last section of the rules
         self.assertIn("A run does not add to them", section)
         entries = re.split(r"(?m)^(?=- )", section)[1:]
         self.assertTrue(entries)
@@ -219,7 +295,7 @@ class PilotRegressions(unittest.TestCase):
             self.assertRegex(lines[0], r"^- \d{4}-\d{2}-\d{2}: \S")
             self.assertLessEqual(len(lines), 2, entry)
             self.assertTrue(all(len(line) <= 80 for line in lines), entry)
-        report = self.text(".claude/skills/harness/phases/report.md")
+        report = self.text("skills/harness/phases/report.md")
         self.assertIn("- **For the harness** (only if there is something)", report)
         self.assertIn("You do not change the harness: its owner reads this and decides", report)
         self.assertNotIn('section "Lessons"', report)
@@ -227,10 +303,10 @@ class PilotRegressions(unittest.TestCase):
     def test_git_in_the_users_checkout_is_named_as_writing(self):
         # `git status` there rewrote the user's .git/index; an agent did it too,
         # so the rule is in the file every agent reads, not only in a phase guide.
-        rules = self.text("CLAUDE.md")
+        rules = self.text("skills/harness/RULES.md")
         self.assertIn("Git there is not reading", rules)
         self.assertIn("`git --no-optional-locks -C <path>`", rules)
-        understand = self.text(".claude/skills/harness/phases/understand.md")
+        understand = self.text("skills/harness/phases/understand.md")
         self.assertIn("git --no-optional-locks -C <their repository> status --porcelain", understand)
         for guide in GUIDES:
             for line in guide.read_text().splitlines():
@@ -241,31 +317,31 @@ class PilotRegressions(unittest.TestCase):
     def test_nothing_of_the_harness_goes_into_the_users_history(self):
         # Fourteen commits on a user's branch ended in "[S6]", an id of a plan
         # the user does not have: the guide had asked for it.
-        build = self.text(".claude/skills/harness/phases/build.md")
+        build = self.text("skills/harness/phases/build.md")
         self.assertNotIn("with the item id in it", build)
         self.assertIn("no item id either", build)
 
     def test_what_a_run_starts_it_stops(self):
         # A checking agent left its server running after it returned.
-        self.assertIn("you stop, by\nits process id, before you finish or return", self.text("CLAUDE.md"))
-        report = self.text(".claude/skills/harness/phases/report.md")
+        self.assertIn("you stop, by\nits process id, before you finish or return", self.text("skills/harness/RULES.md"))
+        report = self.text("skills/harness/phases/report.md")
         self.assertIn("## 2. Confirm nothing is left installed or running", report)
         self.assertIn("never by name or port", report)
 
     def test_a_refused_report_file_is_not_a_lost_result(self):
         # "Subagents should return findings as text, not write report files."
-        self.assertIn("return the full\nresult as your final message", self.text("CLAUDE.md"))
+        self.assertIn("return the full\nresult as your final message", self.text("skills/harness/RULES.md"))
 
     def test_an_outcome_is_stated_from_every_run_that_holds_it(self):
         # A research document called a pair "not distinguishable" from one run
         # while another committed run of the same pair said "faster".
         self.assertIn("A verdict belongs to the run that produced it",
-                      self.text(".claude/skills/harness/phases/build.md"))
+                      self.text("skills/harness/phases/build.md"))
 
     def test_commands_that_the_permission_checks_refuse_are_named(self):
         # Five commands of two runs were refused: a relative read after a `cd`
         # into a variable or glob, and an `rm` of a path held in a variable.
-        self.assertIn("Write paths out in commands", self.text("CLAUDE.md"))
+        self.assertIn("Write paths out in commands", self.text("skills/harness/RULES.md"))
 
 
 class AFeatureRunWithTwoTracks(unittest.TestCase):
@@ -281,19 +357,19 @@ class AFeatureRunWithTwoTracks(unittest.TestCase):
         # Most of its entries were one run's findings and versions gone stale.
         # The owner had it removed: a project asks the machine, keeps what it
         # learns in its own folder, and more work on a subject goes there too.
-        rules = self.text("CLAUDE.md")
-        self.assertIn("Nothing is carried\nfrom one project to the next", rules)
-        self.assertIn("Another\nproject's folder is not read either", rules)
-        self.assertIn("More work on the\nsame subject goes into the same project", rules)
+        rules = self.text("skills/harness/RULES.md")
+        self.assertIn("Nothing is carried from one project to the next", rules)
+        self.assertIn("Another project's folder is not read\neither", rules)
+        self.assertIn("More work on the same subject goes into the same\nproject", rules)
         self.assertIn("The one exception is a throwaway copy", rules)
-        self.assertIn("A run does\n  not write to it", rules)
-        understand = self.text(".claude/skills/harness/phases/understand.md")
+        self.assertIn("A\n  run does not write to it", rules)
+        understand = self.text("skills/harness/phases/understand.md")
         self.assertIn("Nothing about the machine is kept from one project to the next", understand)
         self.assertIn("- **More work on an earlier project**", understand)
         self.assertIn("**Nothing outside the project folder.**",
-                      self.text(".claude/skills/harness/phases/report.md"))
+                      self.text("skills/harness/phases/report.md"))
         self.assertIn("nothing is written outside the project folder",
-                      self.text(".claude/skills/harness/SKILL.md"))
+                      self.text("skills/harness/SKILL.md"))
         for path in GUIDES:
             text = path.read_text()
             where = str(path.relative_to(ROOT))
@@ -306,20 +382,20 @@ class AFeatureRunWithTwoTracks(unittest.TestCase):
 
     def test_the_rules_about_a_shared_machine_are_in_the_committed_rules(self):
         # They were in the machine facts; they hold on any machine.
-        rules = self.text("CLAUDE.md")
+        rules = self.text("skills/harness/RULES.md")
         self.assertIn("never by name or port, and a\nport is taken free from the system", rules)
 
     def test_what_was_put_in_a_temporary_directory_is_removed(self):
         # A result check left its scripts and screenshots in the shared temporary folder.
-        self.assertIn("a throwaway copy in a\ntemporary directory, removed before you finish or return",
-                      self.text("CLAUDE.md"))
+        self.assertIn("a throwaway copy in a temporary directory, removed before\nyou finish or return",
+                      self.text("skills/harness/RULES.md"))
         self.assertIn("Remove the throwaway copies and scratch files you put in a temporary\ndirectory",
-                      self.text(".claude/skills/harness/phases/report.md"))
+                      self.text("skills/harness/phases/report.md"))
 
     def test_tracks_that_differ_by_little_are_built_by_the_one_session(self):
         # The run built both alternatives itself (a hundred lines apart) and
         # had them reviewed apart; the guide asked for a worker per track.
-        build = self.text(".claude/skills/harness/phases/build.md")
+        build = self.text("skills/harness/phases/build.md")
         self.assertIn("work the other tracks yourself too, one after the other", build)
         self.assertIn("The independent review of\n  each track stays", build)
         self.assertIn("Otherwise start one `track-worker` for each other track", build)
@@ -327,7 +403,7 @@ class AFeatureRunWithTwoTracks(unittest.TestCase):
     def test_a_browser_scenario_can_follow_a_users_hands(self):
         # Checks that named the field at every step passed over a page that
         # moved the focus; two reviewers found it by typing on.
-        skill = self.text(".claude/skills/harness-browser/SKILL.md")
+        skill = self.text("skills/harness-browser/SKILL.md")
         self.assertIn("**`type` and `press` without a selector** send the keys to whatever has\n  the focus", skill)
         self.assertIn("document.activeElement.id", skill)
 
@@ -346,7 +422,7 @@ class AKeyInTheEnvironment(unittest.TestCase):
 
     def test_the_environment_is_never_written_down(self):
         self.assertIn("Never put a credential, or the process environment",
-                      (ROOT / "CLAUDE.md").read_text())
+                      RULES.read_text())
         self.assertIn("never dump the process environment into a result",
                       (PHASES / "build.md").read_text())
 
@@ -364,46 +440,46 @@ class WhatARunCosts(unittest.TestCase):
         return (ROOT.joinpath(*parts)).read_text()
 
     def test_everyone_is_told_that_tokens_are_paid_for(self):
-        rules = self.text("CLAUDE.md")
+        rules = self.text("skills/harness/RULES.md")
         self.assertIn("**10. Time is free; tokens are not.**", rules)
         for lever in ("Fewer, fuller calls", "Keep bulk out of the conversation", "Write once",
                       "A picture where the picture is the evidence", "Check in proportion"):
             self.assertIn(f"- **{lever}.**", rules)
 
     def test_the_project_has_a_table_of_contents_and_everyone_is_sent_to_it(self):
-        skill = self.text(".claude/skills/harness/SKILL.md")
+        skill = self.text("skills/harness/SKILL.md")
         self.assertIn("## INDEX.md says where everything is", skill)
         self.assertIn("`grep -i <word> .harness/INDEX.md`", skill)
-        understand = self.text(".claude/skills/harness/phases/understand.md")
+        understand = self.text("skills/harness/phases/understand.md")
         self.assertIn("an `INDEX.md` that starts with", understand)
         self.assertIn("## Where things are", understand)   # in the context file every agent is given
-        self.assertIn(".harness/INDEX.md", self.text("CLAUDE.md"))
-        for reader in (".claude/agents/reviewer.md", ".claude/agents/intent-checker.md",
-                       ".claude/skills/harness-resume/SKILL.md"):
+        self.assertIn(".harness/INDEX.md", self.text("skills/harness/RULES.md"))
+        for reader in ("agents/reviewer.md", "agents/intent-checker.md",
+                       "skills/harness-resume/SKILL.md"):
             self.assertIn(".harness/INDEX.md", self.text(reader), reader)
         # the lines of the example are of the form the text describes: a place, then what it holds
-        example = next(b for b in fenced_blocks(ROOT / ".claude/skills/harness/SKILL.md") if "choice-input.md" in b)
+        example = next(b for b in fenced_blocks(ROOT / "skills/harness/SKILL.md") if "choice-input.md" in b)
         for line in example.splitlines():
             self.assertRegex(line, r"^\S+( \S+)? - \S")
 
     def test_an_agent_is_given_edges_and_a_repeated_review_only_the_difference(self):
-        skill = self.text(".claude/skills/harness/SKILL.md")
+        skill = self.text("skills/harness/SKILL.md")
         self.assertIn("what an agent costs is set by its brief", skill)
-        verify = self.text(".claude/skills/harness/phases/verify.md")
+        verify = self.text("skills/harness/phases/verify.md")
         self.assertIn("review of the difference, not the whole job again", verify)
-        reviewer = self.text(".claude/agents/reviewer.md")
+        reviewer = self.text("agents/reviewer.md")
         self.assertIn("## When you are given earlier notes and a commit", reviewer)
         self.assertIn("Do not review again what the difference cannot have reached", reviewer)
         self.assertIn("not the\nwhole file", reviewer)   # the plan: its checklist and the items under review
 
     def test_checks_of_meaning_read_and_checks_of_working_run(self):
-        checker = self.text(".claude/agents/intent-checker.md")
+        checker = self.text("agents/intent-checker.md")
         self.assertIn("This job is done by reading", checker)
         self.assertIn("You\nare not repeating that review", checker)
 
     def test_a_prototype_is_measured_not_finished(self):
-        self.assertIn("A prototype is a throwaway", self.text(".claude/skills/harness/phases/discover.md"))
-        self.assertIn("throwaway for one measurement", self.text(".claude/agents/scout.md"))
+        self.assertIn("A prototype is a throwaway", self.text("skills/harness/phases/discover.md"))
+        self.assertIn("throwaway for one measurement", self.text("agents/scout.md"))
 
     def test_screenshots_are_taken_where_the_eye_decides_and_all_of_those_are_looked_at(self):
         files = [*GUIDES, *sorted(AGENTS.glob("*.md")), SKILLS / "harness-browser" / "SKILL.md"]
@@ -411,15 +487,15 @@ class WhatARunCosts(unittest.TestCase):
             flat = " ".join(path.read_text().split())
             self.assertNotIn("screenshot after each", flat, path.name)
             self.assertNotIn("after each meaningful", flat, path.name)
-        browser = self.text(".claude/skills/harness-browser/SKILL.md")
+        browser = self.text("skills/harness-browser/SKILL.md")
         self.assertIn("judge by eye", browser)
         self.assertIn("Open each screenshot with the Read tool and look at it", browser)
-        self.assertIn("Look at every screenshot you took", self.text(".claude/agents/reviewer.md"))
+        self.assertIn("Look at every screenshot you took", self.text("agents/reviewer.md"))
 
     def test_waiting_is_done_by_ending_the_turn_not_by_a_timer(self):
         # A session scheduled wakeups while it waited for reviews; the last one was
         # still pending when the project was done, and the session did not exit.
-        skill = self.text(".claude/skills/harness/SKILL.md")
+        skill = self.text("skills/harness/SKILL.md")
         self.assertIn("end your\nturn: you are called again the moment one of them finishes", skill)
         self.assertIn("`ScheduleWakeup`", skill)
 
@@ -485,7 +561,7 @@ class FormatsMatchTheHook(unittest.TestCase):
     def test_tooling_guide_examples_are_not_counted_as_installed(self):
         with tempfile.TemporaryDirectory() as tmp:
             for source in (PHASES / "tooling.md", ROOT / "README.md", PHASES / "report.md"):
-                project = make_project(Path(tmp), name=source.stem, tooling=source.read_text())
+                project = make_project(Path(tmp) / source.stem, tooling=source.read_text())
                 self.assertEqual(self.hook.installed_tooling(project), [], source.name)
 
     def test_tooling_entry_written_as_documented_is_counted(self):

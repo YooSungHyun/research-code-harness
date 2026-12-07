@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
-"""The two hooks that let a harness project run without supervision.
+"""The two hooks that let a harness run go on without supervision.
 
-The only state they read is a small text header the orchestrating session keeps
-at the top of projects/<name>/.harness/STATUS.md:
+A run lives in the folder its session was started in (the project folder), and
+its records are in .harness/ there. A folder without .harness/STATUS.md has no
+run: then both hooks say nothing and decide nothing, so the plugin can be
+enabled everywhere. The only state they read is a small text header the
+orchestrating session keeps at the top of .harness/STATUS.md:
 
     status: running | waiting | done
     session: <id of the session working on the project>
@@ -18,8 +21,9 @@ stop           A session whose project is `running` is sent back to work with
                tooling installed for it (`- [installed] ...` lines in
                .harness/TOOLING.md) has not been removed.
 
-session-start  Tells a new, resumed or compacted session which project it is
-               working on and where to pick up, or lists unfinished projects.
+session-start  Tells a new, resumed or compacted session that it is working
+               on the run of this folder and where to pick up, or that an
+               unfinished run is here.
 
 Standard library only. Any error lets the session stop: a broken hook must
 never trap it. The files are written by hand by an agent, so they are read
@@ -39,9 +43,11 @@ import sys
 import tempfile
 from pathlib import Path
 
-ROOT = Path(os.environ.get("CLAUDE_PROJECT_DIR") or Path(__file__).resolve().parents[2])
-PROJECTS = ROOT / "projects"
-PHASES = ROOT / ".claude" / "skills" / "harness" / "phases"
+PLUGIN = Path(__file__).resolve().parents[1]  # the plugin's own folder: read, never written
+ROOT = Path(os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd())  # the project folder
+SKILL = PLUGIN / "skills" / "harness"
+PHASES = SKILL / "phases"
+RESUME = "/harness:harness-resume"
 PHASE_NAMES = ("understand", "discover", "plan", "build", "verify", "report")
 HEADER_KEYS = ("status", "session", "phase", "next", "note")
 OPEN, DONE, CLOSED = " ", "x", "-"  # `- [ ]` open, `- [x]` passed, `- [-]` closed without passing
@@ -170,19 +176,12 @@ def read_status(project: Path) -> dict:
 
 
 def projects() -> list[tuple[Path, dict]]:
+    """The run of this folder, if it has one: a list of one or none."""
     try:
-        entries = sorted(PROJECTS.iterdir())
-    except OSError:
-        return []
-    found = []
-    for project in entries:
-        try:
-            status = read_status(project)
-        except Exception:  # noqa: BLE001 - one unreadable project must not hide the others
-            status = {}
-        if status:
-            found.append((project, status))
-    return found
+        status = read_status(ROOT)
+    except Exception:  # noqa: BLE001 - unreadable records are no run to hold a session for
+        status = {}
+    return [(ROOT, status)] if status else []
 
 
 def write_whole(path: Path, data: bytes) -> bool:
@@ -340,8 +339,10 @@ def installed_tooling(project: Path) -> list[str]:
 
 # ----------------------------------------------------------- counting idle stops
 
+# `.hook` is where the idle count below is kept and `.runs` where an unattended
+# runner logs its sessions: both change at every stop, whatever the session did.
 UNWALKED = {".git", ".venv", "node_modules", "__pycache__", ".pytest_cache", ".ruff_cache",
-            ".mypy_cache"}
+            ".mypy_cache", ".hook", ".runs"}
 
 
 def fingerprint(project: Path) -> str:
@@ -381,7 +382,8 @@ def idle_count(session: str, project: Path) -> int | None:
     name = hashlib.sha1(session.encode("utf-8", "surrogateescape")).hexdigest()[:20] + ".json"
     marker = fingerprint(project)
     fallback = Path(tempfile.gettempdir()) / f"harness-sessions-{os.getuid()}"
-    for folder in (PROJECTS / ".sessions", fallback):
+    key = str(project)
+    for folder in (project / ".harness" / ".hook", fallback):
         path = folder / name
         try:
             stored = json.loads(path.read_text()) if path.is_file() else {}
@@ -389,12 +391,12 @@ def idle_count(session: str, project: Path) -> int | None:
             stored = {}
         if not isinstance(stored, dict):
             stored = {}
-        previous = stored.get(project.name)
+        previous = stored.get(key)
         previous = previous if isinstance(previous, dict) else {}
         earlier = previous.get("idle")
         earlier = earlier if isinstance(earlier, int) and not isinstance(earlier, bool) else 0
         count = earlier + 1 if previous.get("marker") == marker else 1
-        stored[project.name] = {"marker": marker, "idle": count}
+        stored[key] = {"marker": marker, "idle": count}
         try:
             folder.mkdir(parents=True, exist_ok=True)
             if write_whole(path, json.dumps(stored).encode()):
@@ -411,7 +413,7 @@ def guide(phase: str) -> Path:
     name = word.group(1) if word else ""
     if name in PHASE_NAMES and (PHASES / f"{name}.md").is_file():
         return PHASES / f"{name}.md"
-    return ROOT / ".claude" / "skills" / "harness" / "SKILL.md"
+    return SKILL / "SKILL.md"
 
 
 def listed(entries: list[str], joiner: str) -> str:
@@ -423,7 +425,7 @@ def listed(entries: list[str], joiner: str) -> str:
 
 def describe(project: Path, status: dict) -> str:
     text = (
-        f"projects/{project.name} - status {status.get('status') or '?'}, "
+        f"the harness run in {project} - status {status.get('status') or '?'}, "
         f"phase {str(status.get('phase') or '?')[:80]}, "
         f"next: {str(status.get('next') or '(not recorded)')[:600]}"
     )
@@ -445,22 +447,22 @@ def judge(session: str, project: Path, status: dict, work_pending: bool) -> tupl
         return None
     if work_pending:
         return None  # waiting for work that will wake the session up again
-    name = project.name
+    name = f"the harness run in {project}"
     status_file = project / ".harness" / "STATUS.md"
     idle = idle_count(session, project)
     if idle is None:
-        return ("note", f"[harness] projects/{name} is not finished, but the hook has no "
+        return ("note", f"[harness] {name} is not finished, but the hook has no "
                         "writable place to count idle stops, so it does not hold the session. "
-                        f"/harness-resume {name} continues it.")
+                        f"{RESUME} continues it.")
     if idle > IDLE_LIMIT:
         if state != "done":
             recorded = set_waiting(project, f"stopped {IDLE_LIMIT} times with nothing changing")
-            return ("note", f"[harness] projects/{name}: the session stopped {IDLE_LIMIT} times "
+            return ("note", f"[harness] {name}: the session stopped {IDLE_LIMIT} times "
                             "with nothing changing, so it is no longer held"
-                            + (" and the project is set to `waiting`. " if recorded else
+                            + (" and the run is set to `waiting`. " if recorded else
                                f" (the status in {status_file} could not be rewritten). ")
-                            + f"/harness-resume {name} continues it.")
-        message = f"[harness] projects/{name} is marked done, but "
+                            + f"{RESUME} continues it.")
+        message = f"[harness] {name} is marked done, but "
         if unticked:
             message += f"{len(unticked)} checklist item(s) are still open: " + listed(unticked, "; ")
         if leftovers:
@@ -468,7 +470,7 @@ def judge(session: str, project: Path, status: dict, work_pending: bool) -> tupl
                 "tooling installed for it was NOT removed: " + listed(leftovers, "; "))
         return ("note", message)
     if unticked:
-        return ("block", f"[harness] projects/{name} is marked done, but its checklist "
+        return ("block", f"[harness] {name} is marked done, but its checklist "
                          f"({project / '.harness' / 'PLAN.md'}) still has open items:\n- "
                          + listed(unticked, "\n- ")
                          + "\nThe run is finished only when no item is open. Set `status: "
@@ -477,14 +479,14 @@ def judge(session: str, project: Path, status: dict, work_pending: bool) -> tupl
                          "guide says (`- [-]` with a `closed:` line saying what was tried and "
                          "why), and the report lists it as still open.")
     if leftovers:
-        return ("block", f"[harness] projects/{name} is done, but tooling installed for it is "
+        return ("block", f"[harness] {name} is done, but tooling installed for it is "
                          "still present and must be removed before you stop:\n- "
                          + listed(leftovers, "\n- ")
                          + "\nRemove each one, confirm it is gone, and change its line in "
                          f"{project / '.harness' / 'TOOLING.md'} from `[installed]` to `[removed]`.")
     reason = (
         f"[harness] {describe(project, status)}\n"
-        "The project is not finished, so do not stop. Continue from `next`. "
+        "The run is not finished, so do not stop. Continue from `next`. "
         f"Guide for this phase: {guide(status.get('phase', ''))} "
         f"(read it if it is not in your context); state: {status_file}.\n"
         "Nobody is there to ask: whatever is open, decide it, record the "
@@ -518,13 +520,13 @@ def stop(payload: dict) -> dict | None:
     work_pending = any(isinstance(payload.get(key), list) and payload.get(key)
                        for key in ("background_tasks", "session_crons"))
     block, notes = None, []
-    for project, status in projects():  # every project of this session has its say
+    for project, status in projects():
         if status.get("session") != session:
             continue
         try:
             verdict = judge(session, project, status, work_pending)
         except Exception as exc:  # noqa: BLE001 - one broken project must not decide for the rest
-            verdict = ("note", f"[harness] projects/{project.name} could not be checked "
+            verdict = ("note", f"[harness] the harness run in {project} could not be checked "
                                f"({type(exc).__name__}: {exc}); it does not hold the session.")
         if verdict and verdict[0] == "block":
             block = block or verdict[1]
@@ -535,12 +537,9 @@ def stop(payload: dict) -> dict | None:
     return {"systemMessage": "\n".join(notes)} if notes else None
 
 
-def session_start(payload: dict) -> dict:
+def session_start(payload: dict) -> dict | None:
     session = payload.get("session_id")
-    lines = [
-        f"[harness] This repository runs requests as projects under {PROJECTS}/<name>/ "
-        "(see CLAUDE.md). New work: the `harness` skill. Earlier work: `harness-resume`."
-    ]
+    lines = []
     for project, status in projects():
         try:
             state = status.get("status", "")
@@ -553,26 +552,30 @@ def session_start(payload: dict) -> dict:
                 )
                 lines.append(
                     f"This session is working on {describe(project, status)}. Read "
-                    f"{project / '.harness' / 'STATUS.md'} and {guide(status.get('phase', ''))}, "
-                    f"then continue without asking the user.{lookup}"
+                    f"{project / '.harness' / 'STATUS.md'} and {guide(status.get('phase', ''))} "
+                    f"(and the rules of every run, {SKILL / 'RULES.md'}, if they are not in "
+                    f"your context), then continue without asking the user.{lookup}"
                 )
             elif state != "done":
-                lines.append(f"Unfinished: {describe(project, status)}")
+                lines.append(f"Unfinished: {describe(project, status)}. {RESUME} continues "
+                             "it in this session, or says where it stands.")
             leftovers = installed_tooling(project)
             if leftovers:
                 # Whatever the state: an interrupted run must not leave a plugin behind unnoticed.
                 has = "is done but" if state == "done" else "still has"
                 lines.append(
-                    f"projects/{project.name} {has} tooling the harness installed for it; it is "
+                    f"The harness run in {project} {has} tooling the harness installed for it; it is "
                     "to be removed as soon as the work that needed it is over (the removal "
                     "command is on each line of its .harness/TOOLING.md): " + listed(leftovers, "; ")
                 )
         except Exception as exc:  # noqa: BLE001 - one broken project must not hide the others
-            lines.append(f"projects/{project.name} could not be read ({type(exc).__name__}).")
+            lines.append(f"The harness run in {project} could not be read ({type(exc).__name__}).")
+    if not lines:
+        return None  # no run here, or a finished one: nothing to say
     return {
         "hookSpecificOutput": {
             "hookEventName": "SessionStart",
-            "additionalContext": "\n".join(lines),
+            "additionalContext": "[harness] " + "\n".join(lines),
         }
     }
 

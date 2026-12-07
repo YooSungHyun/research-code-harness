@@ -25,7 +25,7 @@ watching:
   `.harness/TRACKS.md` in brief, which one is on the project's branch and
   why, and how to look at the other and keep only one. Give the commands
   exactly, with the real branch names in place of `<branch>` (`main`, or
-  `harness/<name>` in a copy of the user's repository), run from the project
+  `harness/<name>` in the user's own repository), run from the project
   folder:
 
   ```bash
@@ -55,8 +55,45 @@ watching:
   plainly as positive ones.
 - **How to run it**: paths, and commands that work when pasted. Run each one
   once more before writing it down. For work on the user's own repository,
-  also how to take it: the branch it is on, and the command that brings that
-  branch into their repository without touching anything else there,
+  also how to take it. The work is on the branch `harness/<name>`, and the
+  folder is left on that branch so that the result can be run as it is; the
+  branch they were on has not been changed. Give the commands with the real
+  names in them:
+
+  ```bash
+  git switch <the branch they were on>     # back to where they were
+  git merge harness/<name>                 # take the work
+  git branch -D harness/<name>             # or: drop it instead
+  ```
+
+  That is enough when the work changed no file that still holds a change of
+  theirs. When it did (a file is in one of your commits and in `git status`
+  as well), git refuses the switch and the merge rather than overwrite their
+  change, so what they had left uncommitted is set aside for the moment and
+  put back on top:
+
+  ```bash
+  git stash -u                             # what they had not committed, set aside
+  git switch <the branch they were on>
+  git merge harness/<name>                 # take the work (to drop it: leave this out, delete the branch)
+  git stash pop                            # and back, on top of it
+  ```
+
+  These commands are the user's to run and cannot be tried in their folder.
+  Try them where it costs nothing, in a throwaway copy of the folder with
+  their uncommitted changes in it,
+
+  ```bash
+  tmp=$(mktemp -d) && cp -a . "$tmp/take" && cd "$tmp/take"
+  ```
+
+  see that what they had left uncommitted is all there afterwards, remove
+  the copy, and write down the commands that worked. (A report said their
+  changes would "go with them" through a plain switch; git refused it, and
+  the merge too.) Say that what they had left uncommitted was not touched,
+  and which commands carry it along. For a clone of a
+  repository the request named, the command that brings the branch into
+  their repository without touching anything else there is
 
   ```bash
   git -C <their repository> fetch <project folder> harness/<name>:harness/<name>
@@ -142,8 +179,10 @@ With tracks, the same on every other track's branch, so that whichever the
 user keeps has it (`git switch -q <branch>-T2`, the line above,
 `git switch -q <branch>`).
 
-In a copy of the user's own repository, add nothing: the report stays in
-`.harness/`, and the final message says where it is.
+In the user's own repository, add nothing: the report stays in
+`.harness/`, and the final message says where it is. Leave the folder on
+`harness/<name>`: going back to their branch, merging and deleting branches
+are theirs to do.
 
 Set `status: done` in `STATUS.md`. (A hook holds the session if the checklist
 still has an open item or tooling is still installed.)

@@ -12,7 +12,7 @@ import time
 import unittest
 from pathlib import Path
 
-from _support import HOOK, header, load_hook, make_project, run_hook
+from _support import HOOK, PHASES, RULES, header, load_hook, make_project, run_hook
 
 PLAN = """# Plan
 
@@ -42,8 +42,8 @@ class HookCase(unittest.TestCase):
         self.assertEqual(code, 0, err)
         return out
 
-    def status(self, name="demo") -> dict:
-        return load_hook().read_status(self.root / "projects" / name)
+    def status(self) -> dict:
+        return load_hook().read_status(self.root)
 
 
 class StopHook(HookCase):
@@ -147,15 +147,29 @@ class StopHook(HookCase):
             code, out, _ = run_hook(self.root, "stop", payload)
             self.assertNotEqual((out or {}).get("decision"), "block", payload)
             self.assertIn(code, (0, 1), payload)
-        (self.root / "projects" / "demo" / ".harness" / "STATUS.md").write_bytes(b"\xff\xfe\x00broken")
+        (self.root / ".harness" / "STATUS.md").write_bytes(b"\xff\xfe\x00broken")
         code, out, _ = run_hook(self.root, "stop", STOP)
         self.assertIsNone(out)
 
-    def test_no_projects_directory_is_fine(self):
-        self.assertIsNone(self.stop())
-        code, out, _ = run_hook(self.root, "session-start", {"session_id": "S1"})
-        self.assertEqual(code, 0)
-        self.assertIn("harness", out["hookSpecificOutput"]["additionalContext"])
+    def test_a_folder_without_a_run_hears_nothing_from_the_plugin(self):
+        # The plugin may be enabled in every project of its user: where no run
+        # was started, neither hook says or decides anything.
+        (self.root / "src").mkdir()
+        (self.root / "src" / "app.py").write_text("x = 1\n")
+        for event in ("stop", "session-start"):
+            code, out, err = run_hook(self.root, event, {**STOP, "session_id": "S1"})
+            self.assertEqual((code, out, err), (0, None, ""), event)
+        self.assertEqual(sorted(p.name for p in self.root.iterdir()), ["src"], "the hook wrote into the folder")
+
+    def test_only_the_run_of_the_sessions_own_folder_counts(self):
+        # One folder holds one run. A run in a folder above or below the one the
+        # session was started in is another session's, whatever its header says.
+        inner = self.root / "packages" / "inner"
+        make_project(inner, status=header())
+        self.assertIsNone(self.stop())                      # started above it
+        self.assertEqual(run_hook(inner, "stop", STOP)[1]["decision"], "block")
+        make_project(self.root, status=header(status="done"))
+        self.assertEqual(run_hook(inner / ".harness", "stop", STOP)[1], None)   # started below it
 
 
 class SessionStartHook(HookCase):
@@ -167,14 +181,13 @@ class SessionStartHook(HookCase):
 
     def test_a_bound_session_is_pointed_back_at_its_project(self):
         make_project(self.root, status=header(phase="build", nxt="S2 second thing"), plan=PLAN)
-        phases = self.root / ".claude" / "skills" / "harness" / "phases"
-        phases.mkdir(parents=True)
-        (phases / "build.md").write_text("guide")
         text = self.context(source="compact")
-        self.assertIn("This session is working on projects/demo", text)
+        self.assertIn(f"This session is working on the harness run in {self.root}", text)
         self.assertIn("checklist 1/3 ticked", text)
-        self.assertIn(str(phases / "build.md"), text)
-        self.assertIn(str(self.root / "projects" / "demo" / ".harness" / "STATUS.md"), text)
+        # the guide and the rules are the plugin's own files, wherever it is installed
+        self.assertIn(str(PHASES / "build.md"), text)
+        self.assertIn(str(RULES), text)
+        self.assertIn(str(self.root / ".harness" / "STATUS.md"), text)
 
     def test_after_a_compaction_the_session_is_sent_to_the_index_not_to_every_file(self):
         # What a compaction drops is found again through the project's table of
@@ -188,22 +201,25 @@ class SessionStartHook(HookCase):
         self.assertIn("search it (grep)", text)
         self.assertNotIn("INDEX.md", self.context(session="someone-else"))
 
-    def test_other_sessions_see_unfinished_projects_listed(self):
-        make_project(self.root, "alpha", status=header(session="old", phase="plan"))
-        make_project(self.root, "beta", status=header(status="done", session="old"))
+    def test_another_session_is_told_of_an_unfinished_run_and_not_of_a_finished_one(self):
+        make_project(self.root, status=header(session="old", phase="plan"))
         text = self.context(session="fresh")
-        self.assertIn("Unfinished: projects/alpha", text)
-        self.assertNotIn("projects/beta", text)
+        self.assertIn(f"Unfinished: the harness run in {self.root}", text)
+        self.assertIn("/harness:harness-resume", text)
         self.assertNotIn("This session is working on", text)
+        make_project(self.root, status=header(status="done", session="old"))
+        self.assertEqual(run_hook(self.root, "session-start", {"session_id": "fresh"})[:2], (0, None))
 
     def test_leftover_tooling_is_reported_whatever_state_the_project_is_in(self):
         for state in ("done", "waiting", "running"):
-            make_project(self.root, state, status=header(status=state, session="old"),
+            folder = self.root / state
+            make_project(folder, status=header(status=state, session="old"),
                          tooling="- [installed] plugin b@m (local) - remove: x\n")
-        text = self.context(session="fresh")
-        for state in ("done", "waiting", "running"):
-            self.assertRegex(text, rf"projects/{state} (is done but|still has) tooling the harness installed")
-        self.assertEqual(text.count("plugin b@m"), 3)
+            code, out, err = run_hook(folder, "session-start", {"session_id": "fresh"})
+            self.assertEqual(code, 0, err)
+            text = out["hookSpecificOutput"]["additionalContext"]
+            self.assertRegex(text, r"(is done but|still has) tooling the harness installed")
+            self.assertEqual(text.count("plugin b@m"), 1)
 
 
 class NeverSilentNeverTrapped(HookCase):
@@ -248,17 +264,20 @@ class NeverSilentNeverTrapped(HookCase):
     def test_a_damaged_counter_file_does_not_disable_the_hook(self):
         make_project(self.root, status=header())
         self.stops(1)
-        counter = next((self.root / "projects" / ".sessions").glob("*.json"))
-        for content in ("[]", "null", "5", '"x"', "garbage{", '{"demo": {"marker": 1, "idle": null}}',
-                        '{"demo": "x"}'):
+        counter = next((self.root / ".harness" / ".hook").glob("*.json"))
+        key = str(self.root)
+        for content in ("[]", "null", "5", '"x"', "garbage{", json.dumps({key: {"marker": 1, "idle": None}}),
+                        json.dumps({key: "x"})):
             counter.write_text(content)
             self.assertEqual(self.stops(3), ["block", "block", "stuck"], content)
 
     def test_the_count_moves_elsewhere_when_its_folder_cannot_be_used(self):
         make_project(self.root, status=header())
-        (self.root / "projects" / ".sessions").write_text("a file where the folder should be")
-        spare = self.root / "tmp"
-        spare.mkdir()
+        (self.root / ".harness" / ".hook").write_text("a file where the folder should be")
+        # outside the project folder, as a real temporary directory is: a count kept
+        # inside it would itself be a change at every stop
+        spare = Path(tempfile.mkdtemp(prefix="harness-hook-tmp-"))
+        self.addCleanup(shutil.rmtree, spare, ignore_errors=True)
         kinds = self.stops(12, env={"TMPDIR": str(spare)})
         self.assertEqual(kinds[2], "stuck")
         self.assertEqual(kinds[10], "released")   # still counted, so still never trapped
@@ -314,10 +333,11 @@ class NeverSilentNeverTrapped(HookCase):
                                     "with nothing changing\n") + notes
         env = {**os.environ, "CLAUDE_PROJECT_DIR": str(self.root)}
         for trial in range(6):
-            project = make_project(self.root, f"p{trial}", status=header(session=f"T{trial}") + notes)
+            project = make_project(self.root / f"p{trial}", status=header(session=f"T{trial}") + notes)
+            env = {**os.environ, "CLAUDE_PROJECT_DIR": str(project)}
             payload = json.dumps({**STOP, "session_id": f"T{trial}"})
             for _ in range(10):
-                run_hook(self.root, "stop", payload)
+                run_hook(project, "stop", payload)
             procs = [subprocess.Popen([sys.executable, "-B", str(HOOK), "stop"], stdin=subprocess.PIPE,
                                       stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, env=env)
                      for _ in range(8)]
@@ -330,27 +350,16 @@ class NeverSilentNeverTrapped(HookCase):
             text = (project / ".harness" / "STATUS.md").read_text()
             self.assertEqual(text, expected.replace("session: S1", f"session: T{trial}"))
 
-    def test_every_project_of_the_session_has_its_say(self):
-        tooling = "- [installed] plugin foo@bar (local) - remove: x\n"
-        make_project(self.root, "a-old", status=header(status="done"), tooling=tooling)
-        fresh = make_project(self.root, "b-new", status=header(nxt="S2 go on"))
-        edit = lambda n: (fresh / ".harness" / "ISSUES.md").write_text(f"## issue {n}\n")
-        kinds = self.stops(14, before=edit)
-        self.assertNotIn("released", kinds)   # giving up on a-old must not release b-new
-        self.assertNotIn("allow", kinds)
-        out = run_hook(self.root, "stop", STOP)[1]
-        self.assertIn("S2 go on", out["reason"])
-        self.assertIn("plugin foo@bar", out["reason"])   # and a-old is still mentioned
-
-    def test_one_stuck_project_does_not_release_another_that_is_running(self):
-        make_project(self.root, "a", status=header())
-        other = make_project(self.root, "b", status=header(nxt="B1 work"))
-        edit = lambda n: (other / "code.py").write_text(f"x = {n}\n")
-        kinds = self.stops(13, before=edit)
-        self.assertNotIn("released", kinds)
-        self.assertNotIn("allow", kinds)
-        self.assertEqual(load_hook().read_status(self.root / "projects" / "a")["status"], "waiting")
-        self.assertEqual(load_hook().read_status(other)["status"], "running")
+    def test_the_count_and_a_runners_logs_are_not_taken_for_work(self):
+        # Both are kept inside the records now that a run has no folder above
+        # it. If they counted as changes, no stop would ever be an idle one.
+        project = make_project(self.root, status=header())
+        logs = project / ".harness" / ".runs"
+        logs.mkdir()
+        grow = lambda n: (logs / "session.jsonl").write_text("line\n" * n)
+        kinds = self.stops(12, before=grow)
+        self.assertEqual(kinds[2], "stuck")
+        self.assertEqual(kinds[10], "released")
 
     def test_a_status_value_the_hook_does_not_know_holds_the_session_and_says_so(self):
         for value in ("진행중", "in progress", "active", "blocked"):
@@ -359,13 +368,11 @@ class NeverSilentNeverTrapped(HookCase):
             self.assertEqual(out["decision"], "block", value)
             self.assertIn("write `status: running`", out["reason"])
         text = run_hook(self.root, "session-start", {"session_id": "S1"})[1]
-        self.assertIn("This session is working on projects/demo",
+        self.assertIn("This session is working on the harness run in",
                       text["hookSpecificOutput"]["additionalContext"])
 
     def test_a_long_phase_line_in_korean_does_not_break_the_hook(self):
-        phases = self.root / ".claude" / "skills" / "harness" / "phases"
-        phases.mkdir(parents=True)
-        (phases / "build.md").write_text("guide")
+        phases = PHASES
         sentence = "구현 단계 진행 중이며 현재 로그인 화면과 회원 가입 화면을 만들고 있고 " * 4
         make_project(self.root, status=header(phase=sentence))
         self.assertEqual(self.stop()["decision"], "block")
@@ -387,9 +394,9 @@ class NeverSilentNeverTrapped(HookCase):
         self.assertEqual(code, 0, err)
         self.assertIn("로그인 화면 만들기", out["reason"])
         odd = os.fsdecode(b"proj-\xc7\xd2\xc0\xcf")   # a folder name that is not UTF-8
-        make_project(self.root, odd, status=header(session="other"))
+        folder = make_project(self.root / odd, status=header())
         for event, payload in (("stop", STOP), ("session-start", {"session_id": "S1"})):
-            code, out, err = run_hook(self.root, event, payload)
+            code, out, err = run_hook(folder, event, payload, ascii_only)
             self.assertEqual(code, 0, err)
             self.assertIsNotNone(out)
 
@@ -403,15 +410,16 @@ class NeverSilentNeverTrapped(HookCase):
 
     def test_a_pipe_where_a_record_should_be_does_not_hang_the_hook(self):
         project = make_project(self.root, status=header(), plan="## Checklist\n- [ ] S1 x\n")
-        blocked = make_project(self.root, "other")
+        blocked = make_project(self.root / "other")
         os.mkfifo(blocked / ".harness" / "STATUS.md")
         (project / ".harness" / "PLAN.md").unlink()
         os.mkfifo(project / ".harness" / "PLAN.md")
-        for event in ("stop", "session-start"):
-            proc = subprocess.run([sys.executable, "-B", str(HOOK), event], input=json.dumps(STOP),
-                                  capture_output=True, text=True, timeout=20,
-                                  env={**os.environ, "CLAUDE_PROJECT_DIR": str(self.root)})
-            self.assertEqual(proc.returncode, 0, proc.stderr)
+        for folder in (self.root, blocked):   # a pipe for the checklist; a pipe for the status
+            for event in ("stop", "session-start"):
+                proc = subprocess.run([sys.executable, "-B", str(HOOK), event], input=json.dumps(STOP),
+                                      capture_output=True, text=True, timeout=20,
+                                      env={**os.environ, "CLAUDE_PROJECT_DIR": str(folder)})
+                self.assertEqual(proc.returncode, 0, proc.stderr)
 
     def test_payloads_and_event_names_slightly_off_still_work(self):
         make_project(self.root, status=header())
@@ -467,7 +475,7 @@ class Parsing(unittest.TestCase):
         self.assertEqual(summary["status"], "waiting")
         self.assertEqual(summary["items"], [["x", "S1"], [" ", "S2"], ["-", "V1"]])
         self.assertEqual((summary["open"], summary["done"], summary["closed"]), (1, 1, 1))
-        empty = self.hook.summary(self.root / "projects" / "missing")
+        empty = self.hook.summary(self.root / "missing")
         self.assertEqual((empty["items"], empty["open"]), ([], 0))
         self.assertNotIn("status", empty)
 

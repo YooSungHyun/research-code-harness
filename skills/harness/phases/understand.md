@@ -1,10 +1,10 @@
 # Phase: understand
 
-Goal: a project folder, and a settled, written understanding of what the user
-is asking for, reached by more than one reading of their words.
+Goal: the project folder made ready, and a settled, written understanding of
+what the user is asking for, reached by more than one reading of their words.
 
-Paths are relative to the harness root unless they start with `.harness/`
-(then they are inside the project folder).
+Paths are relative to the project folder: the folder this session was started
+in.
 
 ## 1. This machine
 
@@ -27,26 +27,45 @@ echo "display: ${DISPLAY:-none}"
 
 ## 2. Starting point and type
 
-Look at what exists (`ls projects/`) and decide which this is:
+The run works in the folder it was started in, on what is there. Look at it
+(`ls -A`, `git rev-parse --is-inside-work-tree`, `git log --oneline -3`,
+`cat .harness/STATUS.md`) and decide which this is:
 
-- **New**: nothing to build on.
-- **This same request, begun earlier and not finished**: a project in
-  `projects/` whose records hold this request and whose status is not `done`.
-  Do not start over and do not archive anything: continue it as the
-  `harness-resume` skill describes.
-- **More work on an earlier project**: the request names a project in
-  `projects/`, or clearly continues one, and that project is `done`. Same
-  folder. Move its earlier records (`.harness/*` except `history/`) into
-  `.harness/history/<n>/`, `<n>` being the next free number, and start fresh
-  records. Its code counts as existing code. Keep its context file: put the
-  new request above the old one and update the rest as the work goes. If it
-  still has track branches the user never chose between, the work continues
-  from the project's branch; leave the other branches as they are and say so
-  in the report.
-- **An existing repository** the user names (a path or a git URL): it gets its
-  own copy, so the user's repository is never touched.
-- **A folder of code that is not a git repository**: it is copied, and the
-  copy becomes a repository.
+- **New**: the folder is empty, or holds nothing to build on.
+- **This same request, begun earlier and not finished**: `.harness/` holds
+  this request and its status is not `done`. Do not start over and do not
+  archive anything: continue it as the `harness-resume` skill describes.
+- **More work on an earlier project**: `.harness/` is there from an earlier
+  run, and that run is `done`. Same folder. Move its earlier records
+  (`.harness/*` except `history/`) into `.harness/history/<n>/`, `<n>` being
+  the next free number, and start fresh records. Its code counts as existing
+  code. Keep its context file: put the new request above the old one and
+  update the rest as the work goes. If it still has track branches the user
+  never chose between, the work continues from the branch the folder is on;
+  leave the other branches as they are and say so in the report.
+- **Another request, while an earlier run here was never finished**: one
+  folder holds one run. If its records changed in the last few minutes,
+  another session is working here right now, and two runs in one folder undo
+  each other's work: say that in one message and stop, starting nothing.
+  Otherwise that run was left behind. Move its records to
+  `.harness/history/<n>/` as above, note under the header of the new
+  `STATUS.md` that it was unfinished, count what it left in the folder (its
+  commits, changes it had not committed) as existing code, and say so in the
+  report.
+- **The user's own repository**: the folder is, or is inside, a git
+  repository that has commits. The work is done here, in place, on a branch
+  of its own.
+- **Code that is not a git repository**: it becomes one, here.
+- **A repository the request names that is somewhere else** (a git URL, or a
+  path outside this folder): nothing is written there. If this folder is
+  empty, it is cloned here and the work is done on the clone. If this folder
+  holds something else, the run has no place to put it: say in one message
+  that the run is to be started in that repository's folder, or in an empty
+  one, and stop, starting nothing.
+
+A run is not started in a home directory or at the root of a filesystem
+either. Those are not a project, and the records and a repository would land
+where every other session of the user looks: say so and stop.
 
 Then the type, which decides what has to be looked into and how the result is
 verified:
@@ -60,18 +79,20 @@ verified:
 If the request does not make the type clear, decide it in step 6 with the
 readings in hand.
 
-## 3. Name the project and create its folder
+## 3. Name the run and prepare the folder
 
 Choose the name yourself: short, lowercase, words joined by dashes, saying
 what the thing is (`todo-webapp`, `rag-eval-survey`). Do not ask the user for
-it. Everything from here on happens inside `projects/<name>/`.
+it. The folder keeps the name it has; yours names the run, and its branch in
+a repository of the user's. The commands below are run from the project
+folder.
 
 **New project** (Python 3.12 unless the work needs another version):
 
 ```bash
-uv init --bare --no-workspace --vcs none --pin-python --name <name> --python 3.12 projects/<name>
-cd projects/<name> && git init -q -b main
-printf '%s\n' .harness/ tracks/ .venv/ __pycache__/ .pytest_cache/ .ruff_cache/ .env > .gitignore
+uv init --bare --no-workspace --vcs none --pin-python --name <name> --python 3.12 .
+[ -d .git ] || git init -q -b main
+printf '%s\n' .harness/ tracks/ .venv/ __pycache__/ .pytest_cache/ .ruff_cache/ .env >> .gitignore
 ```
 
 That gives a uv project (`pyproject.toml`, and `.python-version` so that
@@ -86,25 +107,64 @@ working state, like `.git` itself, and keeping them out means no git operation
 on the code (a merge, a reset, a branch switch) can ever undo a tick or lose
 the report.
 
-**Existing repository** (a local path or a URL), run from the harness root:
+**The user's own repository**:
 
 ```bash
-git clone -q <path or url> projects/<name>
-git -C projects/<name> switch -q -c harness/<name>
-printf '%s\n' .harness/ tracks/ CLAUDE.local.md .venv/ >> projects/<name>/.git/info/exclude
+git status --porcelain            # what they had not committed: write it down, it stays theirs
+git rev-parse --abbrev-ref HEAD   # the branch they are on: write it down too
+git switch -q -c harness/<name>
+printf '%s\n' .harness/ tracks/ CLAUDE.local.md .venv/ >> .git/info/exclude
 ```
 
-A clone, not a worktree: nothing at all is written to the user's repository,
-not a branch, not an ignore rule. The work happens on the branch
-`harness/<name>` of the copy, and the report tells the user how to fetch that
-branch when they want it. The last line keeps the harness's records out of
-the copy's commits. Two things to note in the context file: uncommitted
-changes in the user's checkout are not in the copy; and files their code
+The run commits on `harness/<name>` and nowhere else. The branch they were on
+is left where it is, and the report tells them how to merge the work or drop
+it. The last line keeps the harness's records out of every commit without
+touching their `.gitignore` (from a subfolder of the repository, or in a
+linked worktree, the file is the one `git rev-parse --git-path info/exclude`
+names). Four things to keep straight, and to note in the context file:
+
+- What they had not committed stays in the working tree and stays theirs.
+  The run does not stage, stash, revert or tidy it, and commits only the
+  files of its own items, by name (`build.md`, step 5). If an item has to
+  change a file they were in the middle of changing, commit your part of it
+  alone: `git diff -- <file>` shows both, a patch that holds only your hunks
+  goes into the index with `git apply --cached`, and `git diff --cached`
+  must then show nothing of theirs. Their part stays in the working tree,
+  uncommitted. Where the two cannot be told apart (the same lines), the
+  commit carries their part too: say so in the report.
+- Nothing in the folder is deleted to tidy up, not even a cache or a build
+  folder: what was there before the run cannot be told, by looking, from
+  what a command of yours just made (a run deleted bytecode from a
+  `__pycache__` that was the user's). What running their code leaves behind
+  stays where it falls, ignored.
+- Files their code needs that git does not hold (data, local configuration,
+  a `.env`) are here and are used as they are. They are not committed, not
+  copied anywhere else and not printed.
+- If the repository has a `.harness/` or `tracks/` folder of its own (other
+  tools use those names), the harness's files will sit beside theirs,
+  untracked and ignored: note that too, and never stage, change or delete
+  what is theirs.
+
+A repository of theirs that holds no code yet (a README, a licence) is still
+theirs: branch and exclude as above, and then the `uv init` line of a new
+project gives it the same start.
+
+**A repository the request names, cloned into this folder** (a local path or
+a URL; the folder is empty):
+
+```bash
+git clone -q <path or url> .
+git switch -q -c harness/<name>
+printf '%s\n' .harness/ tracks/ CLAUDE.local.md .venv/ >> .git/info/exclude
+```
+
+A clone, not a worktree: nothing at all is written to the repository it came
+from, not a branch, not an ignore rule. The work happens on the branch
+`harness/<name>` of the clone, and the report tells the user how to fetch that
+branch when they want it. Two things to note in the context file: uncommitted
+changes in the user's checkout are not in the clone; and files their code
 needs that git does not hold (data, local configuration) may be read from
-their checkout by absolute path, never written there. And if the repository
-has a `.harness/` or `tracks/` folder of its own (other tools use those
-names), the harness's files will sit beside theirs, untracked and ignored:
-note that too, and never stage, change or delete what is theirs.
+their checkout by absolute path, never written there.
 
 Looking at their checkout is also done without writing to it, and git makes
 that easy to get wrong: `git status`, `git diff` and `git describe --dirty`
@@ -118,22 +178,27 @@ git --no-optional-locks -C <their repository> log --oneline -5
 
 and `show` or `ls-files` in the same way. `--no-optional-locks` does not make
 `git diff` safe. To see what an uncommitted change is, compare the two files
-from outside (`git diff --no-index projects/<name>/<file> <their repository>/<file>`);
-everything else you want to know, ask the copy.
+from outside (`git diff --no-index <file> <their repository>/<file>`);
+everything else you want to know, ask the clone.
 
-**A folder that is not a repository**:
+**Code that is not a git repository**:
 
 ```bash
-cp -a <folder> projects/<name>
-cd projects/<name> && git init -q -b main && git add -A && git commit -q -m "chore: starting point"
+git init -q -b main
 printf '%s\n' .harness/ tracks/ CLAUDE.local.md .venv/ >> .git/info/exclude
+git add -A && git commit -q -m "chore: starting point"
 ```
 
+Before that first commit, add to the exclude file what is not source and
+must not go into a history: data, virtual environments, build output, and
+anything that holds a credential (`.env`).
+
 **The environment of existing code** is built the way the code declares its
-dependencies, inside the copy, before anything is run in step 4: `uv sync`
+dependencies, in the project folder, before anything is run in step 4: `uv sync`
 for a uv project; otherwise `uv venv` and then `uv pip install -e .` or
 `uv pip install -r requirements.txt`; the project's own tool for another
-language. Do not convert it to something else (`uv add` on a project that
+language. An environment of theirs that is already there and works is used
+as it is, not built a second time. Do not convert it to something else (`uv add` on a project that
 lists its dependencies in `requirements.txt` changes how the user's project
 is built, which nobody asked for). What this leaves behind that the
 repository does not already track (a lock file, build folders, caches) goes
@@ -145,7 +210,9 @@ one line saying what it is (`# Index: where things are, one line each;
 search it, do not read it through`), and the project's context file:
 `CLAUDE.md` in the project folder, or `CLAUDE.local.md` if the repository is
 the user's (leave any `CLAUDE.md` of theirs as it is; it is loaded too, and
-its rules apply).
+its rules apply). If they already keep a `CLAUDE.local.md`, that is theirs as
+well: put the harness's part at its end, under the one heading
+`# Harness run: <name>`, and change nothing above it.
 
 ```markdown
 # <title>
@@ -156,6 +223,8 @@ its rules apply).
 ## Working here
 - Type: <research | code | hybrid; "open" until step 6 decides it>. Started
   from commit <sha> on <date>.
+- Branch (the user's repository only): `harness/<name>`, from <the branch
+  they were on>. Not committed when the run started: <the files, or nothing>.
 - Environment: <new project: Python goes through uv from this folder,
   `uv run ...`, `uv add ...` | existing code: how its environment was built>
 - Run / test / lint: <fill in when these exist; only commands that work>

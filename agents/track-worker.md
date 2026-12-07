@@ -16,12 +16,17 @@ and the ids of your work items.
 
 ## Before you start
 
+Before anything else, read `${CLAUDE_PLUGIN_ROOT}/skills/harness/RULES.md`:
+the rules of every harness run, yours included. (If that path does not exist
+as written, it is `skills/harness/RULES.md` under the harness root you were
+given.)
+
 Read the context file in your worktree (`CLAUDE.md` or `CLAUDE.local.md`),
 and in the project folder `.harness/INTENT.md` (what the user wants, the
 cases, and what your track assumes), `.harness/PLAN.md` (the design and your
 items), and `.harness/analysis/choice-*.md` (why there are two tracks and
 what each is expected to be good at). Then read
-`<harness root>/.claude/skills/harness/phases/build.md`. Of its loop, steps 2
+`${CLAUDE_PLUGIN_ROOT}/skills/harness/phases/build.md`. Of its loop, steps 2
 to 5 are yours for each of your items: do it, run the check for real, look
 over the change, tick and commit. The rest of that guide (what comes next,
 changing the plan, starting agents) belongs to the session that started you.

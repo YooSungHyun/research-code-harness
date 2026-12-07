@@ -1,0 +1,15 @@
+{
+  "name": "research-code-harness",
+  "description": "The research-code-harness plugin: requests carried to a verified result without supervision.",
+  "owner": {
+    "name": "YooSungHyun",
+    "url": "https://github.com/YooSungHyun"
+  },
+  "plugins": [
+    {
+      "name": "harness",
+      "source": "./",
+      "description": "Carries a request (build, research, extend existing code) to a verified result without supervision, in the folder the session was started in."
+    }
+  ]
+}

@@ -31,29 +31,5 @@
       "Read(./.env)",
       "Read(./.env.*)"
     ]
-  },
-  "hooks": {
-    "SessionStart": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "python3 \"${CLAUDE_PROJECT_DIR}/.claude/hooks/harness_hook.py\" session-start",
-            "timeout": 20
-          }
-        ]
-      }
-    ],
-    "Stop": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "python3 \"${CLAUDE_PROJECT_DIR}/.claude/hooks/harness_hook.py\" stop",
-            "timeout": 30
-          }
-        ]
-      }
-    ]
   }
 }
