@@ -99,8 +99,10 @@ env -u CLAUDECODE -u CLAUDE_CODE_SESSION_ID -u CLAUDE_CODE_ENTRYPOINT -u CLAUDE_
 ```
 
 The first two sentences of that prompt matter: the child has the harness
-plugin too, and its `harness` skill offers itself to any session that is
-handed a request. Treat the child like any other agent: give it the request
+plugin too and starts in a folder with an unfinished run, which the hook
+tells it about. They say that the run is not the child's to continue, and
+the request not one to run through the harness. Treat the child like any
+other agent: give it the request
 verbatim and a file to write, and check what it returns.
 
 When it has returned, run the removal command of each line, confirm the thing

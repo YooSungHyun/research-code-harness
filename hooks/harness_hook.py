@@ -453,7 +453,7 @@ def judge(session: str, project: Path, status: dict, work_pending: bool) -> tupl
     if idle is None:
         return ("note", f"[harness] {name} is not finished, but the hook has no "
                         "writable place to count idle stops, so it does not hold the session. "
-                        f"{RESUME} continues it.")
+                        f"Typing {RESUME} continues it.")
     if idle > IDLE_LIMIT:
         if state != "done":
             recorded = set_waiting(project, f"stopped {IDLE_LIMIT} times with nothing changing")
@@ -461,7 +461,7 @@ def judge(session: str, project: Path, status: dict, work_pending: bool) -> tupl
                             "with nothing changing, so it is no longer held"
                             + (" and the run is set to `waiting`. " if recorded else
                                f" (the status in {status_file} could not be rewritten). ")
-                            + f"{RESUME} continues it.")
+                            + f"Typing {RESUME} continues it.")
         message = f"[harness] {name} is marked done, but "
         if unticked:
             message += f"{len(unticked)} checklist item(s) are still open: " + listed(unticked, "; ")
@@ -557,8 +557,12 @@ def session_start(payload: dict) -> dict | None:
                     f"your context), then continue without asking the user.{lookup}"
                 )
             elif state != "done":
-                lines.append(f"Unfinished: {describe(project, status)}. {RESUME} continues "
-                             "it in this session, or says where it stands.")
+                # For a session that only happens to be in this folder: the run is not its
+                # work, and a run is costly, so it is taken up only when the user says so.
+                lines.append(f"Unfinished: {describe(project, status)}. It is not this session's "
+                             "work: do not continue it on your own, and answer what the user asks "
+                             f"as usual. The user continues it, or sees where it stands, by typing "
+                             f"{RESUME} (that skill runs only when typed).")
             leftovers = installed_tooling(project)
             if leftovers:
                 # Whatever the state: an interrupted run must not leave a plugin behind unnoticed.

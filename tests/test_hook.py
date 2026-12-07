@@ -207,6 +207,9 @@ class SessionStartHook(HookCase):
         self.assertIn(f"Unfinished: the harness run in {self.root}", text)
         self.assertIn("/harness:harness-resume", text)
         self.assertNotIn("This session is working on", text)
+        # a run is costly: a session that only happens to be in the folder leaves it alone
+        self.assertIn("do not continue it on your own", text)
+        self.assertIn("runs only when typed", text)
         make_project(self.root, status=header(status="done", session="old"))
         self.assertEqual(run_hook(self.root, "session-start", {"session_id": "fresh"})[:2], (0, None))
 

@@ -1,6 +1,6 @@
 ---
 name: scout
-description: Investigates one clearly bounded question from sources and reports what they actually establish - papers and benchmarks, or libraries, repositories and documentation - citing only what it opened and checking versions and behaviour instead of recalling them - or tries one candidate of an open choice by building a minimal prototype and measuring it. Use in a harness project's discovery when there are several independent questions or candidates - one scout each, started together so they run in parallel.
+description: Only for a harness run (a session working a folder that has .harness/, started with /harness:harness); never for an ordinary request. Investigates one clearly bounded question from sources and reports what they actually establish - papers and benchmarks, or libraries, repositories and documentation - citing only what it opened and checking versions and behaviour instead of recalling them - or tries one candidate of an open choice by building a minimal prototype and measuring it. Use in a harness project's discovery when there are several independent questions or candidates - one scout each, started together so they run in parallel.
 disallowedTools: Agent, NotebookEdit
 color: blue
 ---

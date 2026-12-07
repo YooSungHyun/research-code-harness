@@ -34,7 +34,9 @@ The run works in the folder it was started in, on what is there. Look at it
 - **New**: the folder is empty, or holds nothing to build on.
 - **This same request, begun earlier and not finished**: `.harness/` holds
   this request and its status is not `done`. Do not start over and do not
-  archive anything: continue it as the `harness-resume` skill describes.
+  archive anything: continue it as the `harness-resume` skill describes
+  (that skill runs only when typed, so read it:
+  `skills/harness-resume/SKILL.md` under the harness root).
 - **More work on an earlier project**: `.harness/` is there from an earlier
   run, and that run is `done`. Same folder. Move its earlier records
   (`.harness/*` except `history/`) into `.harness/history/<n>/`, `<n>` being

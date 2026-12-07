@@ -1,6 +1,6 @@
 ---
 name: reviewer
-description: Independent check of work by someone who did not do it - reads what changed, runs it, and uses the result the way a user would (a web UI in a real browser with screenshots, a command-line tool in a terminal), or for research traces each claim to a result or an opened source. Returns a verdict and says which plan items have to be done again. Use at the review items of a harness project's checklist.
+description: Only for a harness run (a session working a folder that has .harness/, started with /harness:harness); never for an ordinary request. Independent check of work by someone who did not do it - reads what changed, runs it, and uses the result the way a user would (a web UI in a real browser with screenshots, a command-line tool in a terminal), or for research traces each claim to a result or an opened source. Returns a verdict and says which plan items have to be done again. Use at the review items of a harness project's checklist.
 disallowedTools: Agent, Edit, NotebookEdit
 skills:
   - harness-browser

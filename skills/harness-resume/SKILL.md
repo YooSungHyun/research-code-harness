@@ -1,6 +1,7 @@
 ---
 name: harness-resume
-description: Continue the unfinished harness run of this folder in this session, or show where it stands. Use when the user wants to continue, resume or check on a run the harness started here, after a session ended or was cleared, or when the run is waiting.
+description: Continue the unfinished harness run of this folder in this session, or show where it stands. Runs only when typed - /harness:harness-resume - and is never chosen by the model.
+disable-model-invocation: true
 argument-hint: "[take-over]"
 ---
 

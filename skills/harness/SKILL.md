@@ -1,7 +1,7 @@
 ---
 name: harness
-description: Take a request - software to build, a research question or paper topic to investigate, a feature to add to existing code - and carry it to a verified result without supervision. Works out what the request really means first (several readings, the cases it implies), then investigates, plans as a checklist, works through it one item at a time with real verification, and reports - all in the folder the session was started in. Use when the user describes something they want built, researched, reproduced or extended.
-when_to_use: User says things like "이런 거 만들어줘", "이 주제 연구해줘", "이 논문 구현해줘", "기존 코드에 이 기능 추가해줘", "build ...", "research whether ...", "add this feature to <repo>".
+description: Take a request - software to build, a research question or paper topic to investigate, a feature to add to existing code - and carry it to a verified result without supervision. Works out what the request really means first (several readings, the cases it implies), then investigates, plans as a checklist, works through it one item at a time with real verification, and reports - all in the folder the session was started in. A run takes far more time and tokens than an ordinary answer, so it starts only when typed - /harness:harness <request> - and is never chosen by the model.
+disable-model-invocation: true
 argument-hint: <만들거나 연구할 내용>
 ---
 
