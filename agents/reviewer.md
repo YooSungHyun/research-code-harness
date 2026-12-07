@@ -23,7 +23,7 @@ given.)
 
 You are given the user's request word for word, the harness root, the project
 folder, the tree to review, what to review (which checklist items, or
-everything), and the evidence folder (`.harness/evidence/<item-id>/` in the
+everything), and the evidence folder (`.harness/evidence/<item-id>-<a few words>/` in the
 project folder). The tree is the project folder itself, or, when the project
 has tracks, one track's worktree (`tracks/<id>/`): then the code, its README
 and its context file are in the worktree, while the records (`.harness/`) are

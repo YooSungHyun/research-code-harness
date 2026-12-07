@@ -45,8 +45,9 @@ watching:
   differ in their dependencies (`uv sync`). Do not run the keep-one commands
   yourself: which one stays is the user's to decide.
 - **Against the request**: go through the request and the cases in
-  `INTENT.md`. For each: met or not, and the evidence by path (a log, a
-  screenshot, a result file). Include how each ambiguous point was read. A
+  `INTENT.md`. For each: what it is and not its number alone
+  (`C3 (a to-do with no due date)`), met or not, and the evidence by path
+  (a log, a screenshot, a result file). Include how each ambiguous point was read. A
   case without evidence is not met. For a demo, name the browser that ran it;
   if the request named one (`ego-browser`) and another had to be used because
   it is not available on this machine, say so here and under "Still open".
@@ -111,6 +112,10 @@ watching:
   only they can supply (a credential, data, a device) with exactly what would
   then be possible, and tooling the review found useful but did not install
   because its source was not a trusted one. If nothing, say so.
+- **Where the rest is**: one line: the cases are in `.harness/INTENT.md`,
+  how each was verified and its evidence in `.harness/VERIFICATION.md`, the
+  checklist in `.harness/PLAN.md`, and anything else is found with
+  `grep -i <word> .harness/INDEX.md`.
 - **For the harness** (only if there is something): what this run shows the
   harness itself should do differently in a future, different project, in
   two lines or less with the place it showed. Most runs have nothing here.

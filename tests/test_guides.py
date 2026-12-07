@@ -682,6 +682,29 @@ class WhatARunCosts(unittest.TestCase):
         self.assertIn("HARNESS_EFFORT", self.text("docs/runner.md"))
 
 
+class ReadWithoutTheConversation(unittest.TestCase):
+    """A user opened a run's records days later and met `evidence/C15/`,
+    `evidence/C16/` and findings about "the C16 line", with nothing there to
+    say what C15 or C16 was: the cases are defined in INTENT.md, and only the
+    session that wrote them knew to look there."""
+
+    def text(self, *parts: str) -> str:
+        return (ROOT.joinpath(*parts)).read_text()
+
+    def test_an_id_is_never_the_only_name_of_a_thing(self):
+        self.assertIn("its meaning goes with\nit, `C3 (a to-do with no due date)`",
+                      self.text("skills/harness/RULES.md"))
+        verify = self.text("skills/harness/phases/verify.md")
+        self.assertIn("| Case | Situation | Track | How it was verified | Evidence | Result |", verify)
+        report = self.text("skills/harness/phases/report.md")
+        self.assertIn("what it is and not its number alone", report)
+        self.assertIn("- **Where the rest is**:", report)
+
+    def test_no_guide_names_an_evidence_folder_by_its_id_alone(self):
+        for guide in GUIDES:
+            self.assertNotRegex(guide.read_text(), r"evidence/(<(ID|item-id)>|[CSV]\d+)/", guide)
+
+
 class FormatsMatchTheHook(unittest.TestCase):
     """What the guides show an agent to write is what the hook can read."""
 

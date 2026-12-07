@@ -21,7 +21,8 @@ tmp=$(mktemp -d) && git clone -q . "$tmp/copy" && cd "$tmp/copy"
 Build the environment there the way the README tells a user to, then run the
 regression commands and the full test suite. What the code needs and git does
 not hold (data, local configuration) is linked or copied in; say what was.
-Save the output under `.harness/evidence/<ID>/`. For a research project with
+Save the output under `.harness/evidence/<ID>-<a few words>/`
+(`V1-clean-clone/`). For a research project with
 no code: open every cited URL once more and run each experiment's tiny
 configuration again.
 
@@ -29,7 +30,7 @@ configuration again.
 verbatim, the harness root, the project folder, the tree to review (the
 project folder itself, or with tracks one track's worktree), what to review
 (everything since the starting commit) and the evidence folder
-`.harness/evidence/<ID>/`. It reads the changes, runs them, and uses the
+`.harness/evidence/<ID>-<a few words>/` (`V2-review/`). It reads the changes, runs them, and uses the
 result as a user would: a web UI is driven in a real browser (`ego-browser`
 where it is installed, the bundled Playwright driver otherwise) with
 screenshots, through every demo scenario of the plan; a command-line tool is
@@ -42,8 +43,11 @@ state of each scenario, not every step) before accepting a pass.
 **Every case verified.** Write `.harness/VERIFICATION.md` with one row per
 case in `INTENT.md`:
 
-| Case | Track | How it was verified | Evidence | Result |
-|---|---|---|---|---|
+| Case | Situation | Track | How it was verified | Evidence | Result |
+|---|---|---|---|---|---|
+
+The situation is the case's own from `INTENT.md`, in a few words, so that
+the table can be read without that file.
 
 Fill each row from something that was actually run or opened: a test, a
 result file, the reviewer's screenshots or transcript, a source. A case that

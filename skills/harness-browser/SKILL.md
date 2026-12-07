@@ -14,7 +14,7 @@ The driver is part of this skill: `${CLAUDE_SKILL_DIR}/scripts/browse.py`.
 absolute path the orchestrator gives you.)
 
 **The evidence folder** is the one you were given for this check (a reviewer
-gets `.harness/evidence/<ID>/`). Only if you were given none, use
+gets `.harness/evidence/<ID>-<a few words>/`). Only if you were given none, use
 `<project dir>/.harness/evidence/demo/`. Everything below is written there;
 `EV` stands for its absolute path.
 

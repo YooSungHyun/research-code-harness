@@ -116,7 +116,15 @@ for; your final message is a short summary and that path. (An agent's write
 of a file that looks like a report is sometimes refused: then return the full
 result as your final message, and whoever started you saves it.) Documents
 for the user are in the language of their request; code, comments and commit
-messages are in English unless the existing code does otherwise.
+messages are in English unless the existing code does otherwise. Whoever
+reads a record later has not seen the conversation, and an ID says nothing
+without the file that defines it. So where a case or a checklist item is
+named in what a person reads to judge the work (the report,
+`VERIFICATION.md`, a checker's or a reviewer's notes), its meaning goes with
+it, `C3 (a to-do with no due date)`; and an evidence folder is named by what
+it holds as well as by its ID, `evidence/C3-no-due-date/`, in lowercase
+ASCII words joined by hyphens since it is a path typed in commands, so that
+a listing of the folder reads without opening anything.
 
 **9. Never wait for the user.** The owner starts a run and reads the result
 days later. So nothing in a run asks them, waits for their approval, or

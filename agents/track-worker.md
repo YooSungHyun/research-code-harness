@@ -43,7 +43,7 @@ changing the plan, starting agents) belongs to the session that started you.
 - The project's records are in `<project>/.harness/`, outside git; your
   worktree has none of its own. Write issues to
   `<project>/.harness/ISSUES.md` and evidence under
-  `<project>/.harness/evidence/<ID>/`.
+  `<project>/.harness/evidence/<ID>-<a few words>/`.
 - Tick your items in `<project>/.harness/PLAN.md`: re-read the file just
   before each edit, change only the line and the detail bullets of your own
   item, and add the `done` line. Someone else is editing other lines of the
