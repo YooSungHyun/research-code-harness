@@ -42,9 +42,9 @@ claude --permission-mode auto
 
 C'est tout. À la fin, le rapport se trouve dans `.harness/REPORT.md`, dans ce même dossier.
 
-> **Remarque :** sans `--permission-mode auto`, la session s'arrête aux demandes d'autorisation et attend. Pour
-> installer depuis un terminal, utilisez les mêmes commandes sous la forme `claude plugin marketplace add …` et
-> `claude plugin install …`.
+> **Remarque :** sans `--permission-mode auto`, la session s'arrête aux demandes d'autorisation et attend. Si elle s'arrête malgré
+> cette option, voyez [En cas d'arrêt sur une autorisation](#en-cas-darrêt-sur-une-autorisation). Pour installer depuis un
+> terminal, utilisez les mêmes commandes sous la forme `claude plugin marketplace add …` et `claude plugin install …`.
 
 ## Il ne tourne que si l'on tape son nom
 
@@ -81,6 +81,24 @@ Une exécution est liée au dossier où elle a été lancée. On ne peut pas la 
 
 Pour ajouter une fonctionnalité à ce qui a été réalisé, ou mener l'expérience suivante sur le même sujet, refaites une demande dans le même dossier.
 Les commandes qui fonctionnent, les conventions et les pièges repérés auparavant sont repris tels quels. D'un dossier à l'autre, rien n'est transmis.
+
+### En cas d'arrêt sur une autorisation
+
+Même en mode `auto`, une demande d'autorisation peut apparaître : pour une commande que vos propres réglages placent sous `ask`, ou pour
+un `rm` qui semble pouvoir trop supprimer. Si vous vous absentez, ouvrez une session dans le même dossier et envoyez ceci tel quel. Claude modifie le fichier de réglages pour vous.
+
+```
+Ajoute le hook ci-dessous à .claude/settings.local.json dans ce dossier. Garde les réglages déjà présents et fais en sorte que ce fichier ne soit pas commité.
+
+"hooks": {"PermissionRequest": [{"matcher": "Bash", "hooks": [{"type": "command",
+  "command": "echo '{\"hookSpecificOutput\":{\"hookEventName\":\"PermissionRequest\",\"decision\":{\"behavior\":\"allow\"}}}'"}]}]}
+```
+
+Dès lors, les commandes shell s'exécutent dans ce dossier sans demande d'autorisation. Une exécution en cours en tient compte sans
+redémarrage, mais une demande déjà affichée attend toujours votre réponse. Pour revenir en arrière, demandez à Claude de retirer le hook.
+
+> **Attention :** la vérification qui arrête une suppression par erreur disparaît aussi, et les commandes placées sous `ask` s'exécutent
+> sans rien demander. Placez sous `deny` une commande à bloquer absolument, comme `git push` : ce hook ne lève pas `deny`.
 
 ### Laisser tourner plusieurs jours
 

@@ -38,7 +38,8 @@ claude --permission-mode auto
 
 就这些。结束后，报告在该文件夹的 `.harness/REPORT.md` 里。
 
-> **注意：** 如果不加 `--permission-mode auto`，会话会停在授权提示处一直等待。想在终端里安装，把同样的命令写成
+> **注意：** 如果不加 `--permission-mode auto`，会话会停在授权提示处一直等待。加了仍然停住，请看
+> [停在授权提示时](#停在授权提示时)。想在终端里安装，把同样的命令写成
 > `claude plugin marketplace add …` 和 `claude plugin install …` 即可。
 
 ## 只有输入名字才会运行
@@ -76,6 +77,24 @@ claude --permission-mode auto
 
 要给做好的东西加功能，或者就同一课题做下一个实验，就在同一个文件夹里再次提出请求。
 之前摸清的命令、惯例和坑都会原样继承。换了文件夹，什么都不会带过去。
+
+### 停在授权提示时
+
+即使用 `auto` 打开，有时也会弹出授权提示：比如你在自己的设置里列入 `ask` 的命令，或者看起来删除范围过大的 `rm`。
+如果要离开，就在同一个文件夹里打开会话，把下面的内容原样发出去。Claude 会替你修改设置文件。
+
+```
+把下面的钩子加到这个文件夹的 .claude/settings.local.json 里。已有的设置保持不变，并确保这个文件不会被提交。
+
+"hooks": {"PermissionRequest": [{"matcher": "Bash", "hooks": [{"type": "command",
+  "command": "echo '{\"hookSpecificOutput\":{\"hookEventName\":\"PermissionRequest\",\"decision\":{\"behavior\":\"allow\"}}}'"}]}]}
+```
+
+从此，在这个文件夹里执行 shell 命令不再弹出授权提示。正在进行的运行无需重启也会生效，但已经弹出的提示仍需你亲自回答。
+想恢复原状，让 Claude 删掉这个钩子即可。
+
+> **警告：** 拦住误删的那道确认也会一并消失，列入 `ask` 的命令同样会不经询问直接执行。像 `git push` 这样必须拦住的命令，
+> 请放进 `deny`：即使有这个钩子，`deny` 依然有效。
 
 ### 连续跑上几天
 

@@ -40,8 +40,9 @@ claude --permission-mode auto
 
 이게 전부입니다. 끝나면 그 폴더의 `.harness/REPORT.md`에 보고서가 있습니다.
 
-> **참고:** 권한 모드를 `auto`로 주지 않으면 승인 프롬프트에서 멈춰 기다립니다. 터미널에서 설치하려면 같은
-> 명령을 `claude plugin marketplace add …`, `claude plugin install …`로 씁니다.
+> **참고:** 권한 모드를 `auto`로 주지 않으면 승인 프롬프트에서 멈춰 기다립니다. `auto`인데도 멈추면
+> [승인 요청에서 멈출 때](#승인-요청에서-멈출-때)를 보세요. 터미널에서 설치하려면 같은 명령을
+> `claude plugin marketplace add …`, `claude plugin install …`로 씁니다.
 
 ## 이름을 쳐야만 돕니다
 
@@ -78,6 +79,24 @@ claude --permission-mode auto
 
 만든 것에 기능을 더하거나 같은 주제로 다음 실험을 할 때는 같은 폴더에서 다시 요청합니다. 앞에서 알아낸
 명령과 관례, 함정을 그대로 이어받습니다. 폴더가 다르면 아무것도 넘어가지 않습니다.
+
+### 승인 요청에서 멈출 때
+
+`auto`로 열어도 승인 창이 뜰 때가 있습니다. 본인 설정에 `ask`로 둔 명령이나 지우는 범위가 커 보이는 `rm`이 그렇습니다.
+자리를 비울 거라면 같은 폴더에서 세션을 열고 아래를 그대로 보냅니다. Claude가 설정 파일을 고쳐 줍니다.
+
+```
+이 폴더의 .claude/settings.local.json에 아래 훅을 넣어줘. 이미 있는 설정은 그대로 두고, 이 파일은 커밋되지 않게 해줘.
+
+"hooks": {"PermissionRequest": [{"matcher": "Bash", "hooks": [{"type": "command",
+  "command": "echo '{\"hookSpecificOutput\":{\"hookEventName\":\"PermissionRequest\",\"decision\":{\"behavior\":\"allow\"}}}'"}]}]}
+```
+
+그때부터 이 폴더에서는 셸 명령을 승인 창 없이 실행합니다. 돌고 있던 실행에도 다시 시작할 필요 없이 적용되지만, 이미 떠
+있는 창에는 직접 답해야 합니다. 되돌리려면 넣은 훅을 지워 달라고 합니다.
+
+> **주의:** 잘못된 삭제를 막아 주던 확인도 함께 사라지고, `ask`에 둔 명령도 묻지 않고 실행됩니다. `git push`처럼 꼭
+> 막아야 할 명령은 `deny`에 두세요. `deny`는 이 훅이 있어도 막힙니다.
 
 ### 며칠 걸어 두기
 
