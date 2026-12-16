@@ -20,9 +20,6 @@
       "WebSearch",
       "WebFetch"
     ],
-    "ask": [
-      "Bash(git push *)"
-    ],
     "deny": [
       "Bash(sudo *)",
       "Read(~/.ssh/**)",

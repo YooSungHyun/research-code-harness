@@ -306,7 +306,8 @@ ego-browser(ego lite)는 macOS와 Windows만 지원하므로 Linux 서버에서�
 
 실행 스크립트로 건 세션에는 하네스 저장소의 `.claude/settings.json`이 `--settings`로 같이 들어갑니다. 편집
 자동 승인과 `uv`·`git` 조회 명령 허용을 기본으로 두고, `sudo`와 SSH 키·자격 증명 파일·`.env` 읽기는 막습니다.
-`git push`는 항상 묻습니다(헤드리스 실행에서는 거부됨).
+`git push`를 막는 규칙은 없습니다. 실행이 푸시하지 않는 것은 설정이 아니라 하네스의 규칙(`skills/harness/RULES.md`)이
+정한 일이니, 설정으로도 막으려면 본인 설정의 `deny`에 `Bash(git push *)`를 둡니다.
 
 ## 플러그인 자체를 고칠 때
 

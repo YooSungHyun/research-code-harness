@@ -19,7 +19,8 @@ is `done`.
 The sessions load the harness from the folder this script is in (--plugin-dir),
 so it does not have to be installed as a plugin, and they get the permission
 rules of the harness's own .claude/settings.json: no sudo, no reading of a
-.env, and a push needs a yes that nobody is there to give.
+.env. Nothing there holds back a push: that a run never pushes is a rule of
+skills/harness/RULES.md.
 
 Environment (whole numbers of seconds unless said otherwise):
   HARNESS_PERMISSION_MODE  permission mode of the sessions (default: auto). A
