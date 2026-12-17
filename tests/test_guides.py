@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import re
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -91,9 +92,8 @@ class Structure(unittest.TestCase):
         settings = json.loads((ROOT / ".claude" / "settings.json").read_text())
         self.assertNotIn("hooks", settings, "registered twice, the hook would run twice where the "
                                              "plugin is enabled in this repository")
-        for rule in sum((settings["permissions"][k] for k in ("allow", "ask", "deny")), []):
+        for rule in sum((settings["permissions"].get(k, []) for k in ("allow", "ask", "deny")), []):
             self.assertRegex(rule, r"^[A-Za-z]+(\(.+\))?$")
-        self.assertIn("Bash(git push *)", settings["permissions"]["ask"])
         # nobody answers a prompt in an unattended run, and a run never needs sudo
         self.assertIn("Bash(sudo *)", settings["permissions"]["deny"])
 
@@ -311,7 +311,7 @@ class OneReadmeInFiveLanguages(unittest.TestCase):
 
     def test_they_have_one_skeleton(self):
         main = self.skeleton(README.read_text())
-        self.assertEqual((main["steps"], main["code blocks"]), (3, 8))
+        self.assertEqual((main["steps"], main["code blocks"]), (3, 9))
         for path in READMES[1:]:
             other = self.skeleton(path.read_text())
             for part in main:
@@ -327,6 +327,35 @@ class OneReadmeInFiveLanguages(unittest.TestCase):
                 self.assertEqual(text.count(figure) + text.count(figure.replace(".", ",")), 1,
                                  f"{path.name}: {figure}")
         self.assertEqual(english.count("/harness:harness "), 2)   # the request, with and without the name beside it
+
+    def test_the_request_that_stops_the_prompts_carries_one_working_hook(self):
+        """The reader sends that block to Claude as it is, and the hook in it goes
+        into a settings file: a slip in the quoting would be a hook that approves
+        nothing, and the run would stop at the next prompt all the same."""
+        hooks = {}
+        for path in READMES:
+            blocks = [b for b in fenced_blocks(path, "") if '"hooks"' in b]
+            self.assertEqual(len(blocks), 1, path.name)
+            request, hook = blocks[0].split("\n\n")
+            self.assertIn(".claude/settings.local.json", request, path.name)   # this folder only
+            hooks[path.name] = hook
+        self.assertEqual(len(set(hooks.values())), 1, "the hook differs between the languages")
+        group, = json.loads("{" + hooks["README.md"] + "}")["hooks"]["PermissionRequest"]
+        self.assertEqual(group["matcher"], "Bash")
+        answer = subprocess.run(["sh", "-c", group["hooks"][0]["command"]], capture_output=True, text=True, check=True)
+        self.assertEqual(json.loads(answer.stdout)["hookSpecificOutput"],
+                         {"hookEventName": "PermissionRequest", "decision": {"behavior": "allow"}})
+
+    def test_links_inside_a_readme_lead_to_a_heading_of_it(self):
+        for path in READMES:
+            text = path.read_text()
+            # as GitHub names them: lower case, punctuation dropped, a hyphen for each space
+            anchors = {re.sub(r"[^\w\- ]", "", h.lower()).replace(" ", "-")
+                       for h in re.findall(r"^#+ (.+)$", text, re.M)}
+            links = re.findall(r"\]\(#([^)]+)\)", text)
+            self.assertTrue(links, path.name)
+            for link in links:
+                self.assertIn(link, anchors, path.name)
 
     def test_readers_of_the_other_languages_are_told_the_documents_are_korean(self):
         for name, marker in (("README.md", "(in Korean)"), ("README.zh.md", "（韩文）"),

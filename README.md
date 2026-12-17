@@ -40,8 +40,9 @@ claude --permission-mode auto
 
 That is all. When it finishes, the report is in `.harness/REPORT.md` in that folder.
 
-> **Note:** Without `--permission-mode auto`, the session stops at approval prompts and waits. To install from a
-> terminal, use the equivalent `claude plugin marketplace add …` and `claude plugin install …` commands.
+> **Note:** Without `--permission-mode auto`, the session stops at approval prompts and waits. If it stops even with it,
+> see [When it stops for approval](#when-it-stops-for-approval). To install from a terminal, use the equivalent
+> `claude plugin marketplace add …` and `claude plugin install …` commands.
 
 ## It runs only when its name is typed
 
@@ -78,6 +79,24 @@ A run belongs to the folder it was started in. It cannot be continued from anoth
 
 To add a feature to what was built, or to run the next experiment on the same subject, ask again in the same folder.
 The working commands, conventions and pitfalls found earlier all carry over. Nothing carries over between folders.
+
+### When it stops for approval
+
+Even in `auto`, an approval prompt can appear: for a command your own settings list under `ask`, or for an `rm` that looks
+like it could delete too much. If you will be away, open a session in the same folder and send this as it is. Claude edits the settings file for you.
+
+```
+Add the hook below to .claude/settings.local.json in this folder. Keep the settings that are already there, and make sure this file is not committed.
+
+"hooks": {"PermissionRequest": [{"matcher": "Bash", "hooks": [{"type": "command",
+  "command": "echo '{\"hookSpecificOutput\":{\"hookEventName\":\"PermissionRequest\",\"decision\":{\"behavior\":\"allow\"}}}'"}]}]}
+```
+
+From then on, shell commands in this folder run without an approval prompt. A run already under way picks this up without a
+restart, but a prompt that is already open still needs your answer. To undo it, ask Claude to remove the hook.
+
+> **Caution:** This also removes the check that catches a mistaken delete, and commands listed under `ask` run without asking.
+> Put a command that must stay blocked, such as `git push`, under `deny`: this hook does not override `deny`.
 
 ### Leave it running for days
 
